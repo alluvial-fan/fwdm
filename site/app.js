@@ -1,17 +1,7 @@
-// The page's behaviour, in one file: fetch the data files, draw the 19 boroughs
-// over OpenStreetMap tiles, and answer the filters out of the walk times the
-// build wrote beside each corner. Nothing is measured here.
-//
-// Run under node, the same file draws nothing and checks the data instead,
-// which is what makes `node site/app.js` a test.
 
 let map = null;
 
-// Make the map and put the OpenStreetMap tiles on it. preferCanvas draws every
-// shape on one canvas rather than as an element each; zoom animation is off
-// because Leaflet scales that canvas while the tiles move, which lifts the mask
-// off the map for the length of the zoom; maxBoundsViscosity 1 makes a drag stop
-// at the edge instead of overshooting and springing back.
+// Make the map and put the OpenStreetMap tiles on it.
 function buildMap() {
   map = L.map('map', {
     preferCanvas: true,
@@ -25,15 +15,7 @@ function buildMap() {
   }).addTo(map);
 }
 
-// The column on a phone, where it has no room beside the map: the button in the bar folds
-// it away and the same button brings it back. Folding it changes how much of the window the
-// map fills, and Leaflet measures its box once and keeps what it found, so the map is told
-// to measure again - without that it goes on drawing into the box it had while the column
-// was open, and the height it gained is left blank grey.
-//
-// Above 760px the column is always shown, in the place style.css keeps for it: a fold made
-// on a phone must not follow the reader to a wide window, where the button that would undo
-// it is not there. Nothing here runs under node, which has no window to fold.
+// The phone's fold button, and telling the map its box changed.
 function wirePanelToggle() {
   const button = document.getElementById('panel-toggle');
   if (!button) { return; }
@@ -50,8 +32,6 @@ function wirePanelToggle() {
     fold(!document.body.classList.contains('folded'));
   });
 
-  // A window resized, or a phone turned, moves the seam between the column and
-  // the map as well, and crossing 760px changes which of the two is folded.
   let waiting = null;
   window.addEventListener('resize', function () {
     clearTimeout(waiting);
@@ -65,11 +45,7 @@ function wirePanelToggle() {
   });
 }
 
-// Open the column if it was folded away, and tell the map it has shrunk back. An
-// answer is written in the column, so a reader who folded it away to see the map
-// and then asked about an address would otherwise be printing five walks into a
-// box nobody can see. A page with no document - the checks under node - has no
-// column to open and nothing to do.
+// Open the column if it was folded away.
 function showPanel() {
   if (typeof document === 'undefined' || !document.body ||
       !document.body.classList ||
@@ -82,14 +58,33 @@ function showPanel() {
   if (map) { map.invalidateSize(); }
 }
 
-// Fetch one of the data files and read it as JSON. A reply that is not ok stops
-// here rather than handing a page of HTML back as shapes, and the file's name goes
-// in front of whatever went wrong: a failed fetch rejects with "Failed to fetch"
-// and a bad body talks about a token, and neither says which file did not come.
-//
-// An options object is passed to fetch as it stands, which is how a file the page
-// does not need yet asks for a low-priority fetch: a browser that does not know
-// the option ignores it, and every browser still fetches the file.
+// Put the column in one of its two scopes: a point, or the whole city.
+function setScope(scope) {
+  page.scope = scope === 'city' ? 'city' : 'here';
+  if (typeof document === 'undefined' || !document.body) { return; }
+  if (document.body.classList) {
+    document.body.classList.toggle('scope-here', page.scope === 'here');
+    document.body.classList.toggle('scope-city', page.scope === 'city');
+  }
+  const here = document.getElementById('scope-here');
+  const city = document.getElementById('scope-city');
+  if (here && 'checked' in here) { here.checked = page.scope === 'here'; }
+  if (city && 'checked' in city) { city.checked = page.scope === 'city'; }
+}
+
+// Wire the two scope radios.
+function wireScope() {
+  [['scope-here', 'here'], ['scope-city', 'city']].forEach(function (way) {
+    const radio = document.getElementById(way[0]);
+    if (!radio) { return; }
+    radio.addEventListener('change', function () {
+      if (radio.checked) { setScope(way[1]); }
+    });
+  });
+  setScope(page.scope);
+}
+
+// Fetch a data file and read it as JSON.
 function loadGeojson(url, options) {
   const name = url.replace(/^data\//, '');
   return fetch(url, options)
@@ -98,15 +93,12 @@ function loadGeojson(url, options) {
       return response.json();
     })
     .catch(function (error) {
-      // The refusal above already names the file; only a failure arriving with no
-      // name to it is given one here.
       if (error.message.indexOf(name) === 0) { throw error; }
       throw new Error(name + ' (' + error.message + ')');
     });
 }
 
-// The park popup: the name, then type and size, a dash where the city gives no
-// type, and italics for a name the city wrote itself.
+// The popup for a park: name, type, size.
 function parkPopup(properties) {
   const title = escapeHtml(properties.popup_title);
   const shown = properties.popup_title_source === 'city' ? '<em>' + title + '</em>' : title;
@@ -116,10 +108,7 @@ function parkPopup(properties) {
     'Size: ' + escapeHtml(properties.popup_size);
 }
 
-// Make a value safe to put inside a popup: &, <, > and " each
-// become their written-out code, so a park or street name can hold any
-// character and still not break the markup round it. A ' needs nothing,
-// because every attribute these values land in is written with double quotes.
+// Make a value safe to put inside a popup.
 function escapeHtml(value) {
   return String(value)
     .replace(/&/g, '&amp;')
@@ -128,11 +117,9 @@ function escapeHtml(value) {
     .replace(/"/g, '&quot;');
 }
 
-// Park polygons by the city's TYPO1 kind: four shades of green, darkest for the
-// large parks, paler for pending and unclassified, each with a darker edge, and
-// pending spaces dashed. The fill is 0.4 rather than 0.55 so the parks do not come
-// up through the dots drawn on them; the edges keep their weight, so a park's
-// shape is still read.
+const PARK_CASING = { color: '#FFFFFF', weight: 3, opacity: 0.9, fill: false,
+                      interactive: false };
+
 const PARK_STYLE = {
   'grand_parc': { color: '#0B3D0F', weight: 1, fillColor: '#1B5E20', fillOpacity: 0.4 },
   'arrondissement': { color: '#1B5E20', weight: 1, fillColor: '#2E7D32', fillOpacity: 0.4 },
@@ -142,23 +129,13 @@ const PARK_STYLE = {
   'unknown': { color: '#81C784', weight: 1, fillColor: '#C8E6C9', fillOpacity: 0.4 }
 };
 
-// How far a park's outline may be thinned as it is drawn, in pixels: Leaflet drops
-// the ring points that fall within this distance of the line between their
-// neighbours, and takes the whole ring again at zooms where the difference would
-// show. The 1,981 rings are about eighty points each and all in view at the zoom
-// the page opens on, so this is where the drawing time goes: two pixels is 27 m
-// there, 0.4 m at the closest zoom offered.
 const PARK_SMOOTHING = 2;
 
-// One marker per kind of metro point: stations are the big navy dots, entrances
-// the small hollow grey ones, so size tells them apart as well as colour.
 const METRO_STYLE = {
   '1': { radius: 9, color: '#ffffff', weight: 2, fillColor: '#1F2D5A', fillOpacity: 1 },      // Station
   '2': { radius: 4.5, color: '#4A4A4A', weight: 1.5, fillColor: '#ffffff', fillOpacity: 0.9 }  // Entrance
 };
 
-// The metro popup: the name and kind, then the accessibility line an entrance
-// carries and the STM link a station point carries.
 function metroPopup(properties) {
   const lines = ['<strong>' + escapeHtml(properties.popup_name) +
     ' (' + escapeHtml(properties.popup_type) + ')</strong>'];
@@ -173,34 +150,24 @@ function metroPopup(properties) {
   return lines.join('<br>');
 }
 
-// The mask: the world with the 19 drawn boroughs cut out as holes, filled in the
-// grey the map's own box wears in style.css so the linked cities fade into the
-// page rather than reading as a shape laid over the map. It dims their parks and
-// metro points, and takes their clicks, so nothing outside the 19 opens.
 const MASK_STYLE = { stroke: false, fillColor: '#E5E7EB', fillOpacity: 0.78 };
 
-// The outlines the page draws: the 19 the build flagged from the city's TYPE
-// column. The other 15 are the linked cities, which the mask covers.
+// The 19 outlines the page draws.
 function drawnOutlines(outlines) {
   return outlines.features.filter(function (feature) {
     return feature.properties.drawn === true;
   });
 }
 
-// A list of outlines as prose names them: "a, b and c".
+// A list of outlines, as prose names them.
 function namesOf(features) {
   return features.map(function (feature) { return feature.properties.name; })
     .join(', ').replace(/, ([^,]*)$/, ' and $1');
 }
 
-// The world, as the mask's outer ring: one ring round the whole of the map
-// Leaflet can draw, so the mask covers it at every zoom the page offers.
 const WORLD_RING = [[85, -180], [85, 180], [-85, 180], [-85, -180]];
 
-// An outline's rings as [north, east] pairs, which is the order Leaflet puts a
-// point in. GeoJSON writes every point the other way round, as [east, north],
-// so each pair is turned round here. Every ring is taken, so holes in a borough
-// and separate pieces of one come with it.
+// A shape's rings, the way Leaflet wants them.
 function ringsOf(geometry) {
   const polygons = geometry.type === 'Polygon' ? [geometry.coordinates]
     : geometry.type === 'MultiPolygon' ? geometry.coordinates : [];
@@ -209,8 +176,7 @@ function ringsOf(geometry) {
   });
 }
 
-// The mask from the outlines, or null and a message when none is flagged as
-// drawn: a mask with no holes would cover the whole map.
+// The grey mask with the 19 boroughs cut out.
 function maskOf(windows) {
   if (!windows.length) {
     say('The outline file does not say which of its shapes this page draws, so ' +
@@ -223,7 +189,7 @@ function maskOf(windows) {
   return L.polygon([WORLD_RING].concat(holes), MASK_STYLE);
 }
 
-// The box round the 19 drawn boroughs: the view the map opens on.
+// The box round the 19 drawn boroughs.
 function focusBounds(windows) {
   const box = L.latLngBounds(windows.map(function (feature) {
     return ringsOf(feature.geometry);
@@ -231,85 +197,56 @@ function focusBounds(windows) {
   return box.isValid() ? box : null;
 }
 
-// The page, once: make the map, ask for the borough outlines on their own and fit
-// the map to them, then draw what no filter can change - parks, metro points, the
-// mask - read the walk times and wire the controls. Each step hands its result on
-// through page or walk.
-//
-// The outlines are asked for first, and alone, because the opening view is made of
-// them: they are 200 KB of the four and a half megabytes the page loads, so fitting
-// on them starts the right tiles about four megabytes sooner than waiting for the
-// parks would.
+// Build the page: the map, the files, the layers, the controls.
 function start() {
   buildMap();
-  // The fold is wired before the files come, so a phone that folds the column
-  // while the page is loading gets a map that already fills the window.
   wirePanelToggle();
+  wireScope();
+  wireCounts();
   loadGeojson('data/boroughs.geojson')
     .then(function (outlines) {
       drawBoroughs(outlines);
       say('Loading the parks and metro points...');
       return Promise.all([
         loadGeojson('data/city_parks.geojson'),
-        // The corners are counted and coloured, never drawn, and no filter is asked
-        // until the reader asks one, so this file is told it may wait behind the tiles:
-        // two and a half megabytes arriving at the tiles' priority is what leaves the
-        // page's largest paint waiting.
         loadGeojson('data/intersections.geojson', { priority: 'low' }),
         loadGeojson('data/metro_stops.geojson')
       ]);
     })
     .then(function ([parksData, intersectionsData, metroData]) {
-      // Parks first, then the metro points, so a click finds a metro point
-      // where a park edge lies under one; the size order of the parks file
-      // settles the rest.
+      L.geoJSON(parksData, {
+        smoothFactor: PARK_SMOOTHING,
+        style: function () { return PARK_CASING; }
+      }).addTo(map);
       const parks = L.geoJSON(parksData, {
         smoothFactor: PARK_SMOOTHING,
         style: function (feature) {
           return PARK_STYLE[feature.properties.popup_kind_key] || PARK_STYLE['unknown'];
         },
         onEachFeature: function (feature, layer) {
-          // Bound as a function, so the markup is built on opening, not for all
-          // 1,981 parks up front.
           layer.bindPopup(function () { return parkPopup(feature.properties); });
         }
       }).addTo(map);
 
-      // The intersections file's corners are counted, never drawn: it makes
-      // no paths and no popups.
-
-      // The STM lists each station point and then its entrances, so an entrance
-      // is drawn over its station dot and takes the click where they overlap.
       const metros = L.geoJSON(metroData, {
         pointToLayer: function (feature, latlng) {
           const style = METRO_STYLE[feature.properties.location_type] || METRO_STYLE['2'];
           return L.circleMarker(latlng, style);
         },
         onEachFeature: function (feature, layer) {
-          // Built when it is opened, as the park popups above are.
           layer.bindPopup(function () { return metroPopup(feature.properties); });
         }
       }).addTo(map);
 
-      // The mask made from the outlines went on first, under the parks; it is put back
-      // on top of them here, where its place in the stack is, so the order holds from
-      // this paint on rather than from the next redraw. The mask hides the linked cities,
-      // so nothing it covers may be drawn over it.
       if (page.mask) {
         page.mask.remove();
         page.mask.addTo(map);
       }
 
-      // The view, when the outlines gave none: the box round the parks and the
-      // metro points, which is very nearly the city's own. A file with none of
-      // its shapes flagged as drawn is the one case where the map opens on the
-      // view it was made with and is fitted here instead.
       if (!page.frame) {
         fitToFrame(parks.getBounds().extend(metros.getBounds()));
       }
 
-      // The status line: metro points by kind and corners by how many street
-      // ends meet at them.
       const counts = { '1': 0, '2': 0 };
       metroData.features.forEach(function (feature) {
         const kind = feature.properties.location_type;
@@ -333,27 +270,17 @@ function start() {
         counts['1'] + ' stations and ' + counts['2'] +
         ' entrances) and ' + parksData.features.length + ' green spaces loaded';
 
-      // The walk times are already in the intersections file just loaded, so a
-      // question needs no fetch. Hand over the two drawn files and open the
-      // group the dots go into; redraw() settles what is drawn over what.
       readWalkData(intersectionsData);
       page.metro = metroData;
       page.parks = parksData;
-      page.parkLayer = parks;
       page.metros = metros;
       describeWalk();
       page.walkGroup = L.layerGroup().addTo(map);
-      // The lookup's own lines, in a group of their own so that a filter
-      // change redraws the dots without touching an address's five walks.
       page.lookupGroup = L.layerGroup().addTo(map);
       wireFilters();
       wireLookup();
     })
     .catch(function (err) {
-      // The line under the title, and not only the console: a reader still has to
-      // know the page is empty because a file did not come, and which one. The
-      // colour marks the failure, the tooltip repeats the words where the bar is
-      // too narrow, and the full error stays in the console.
       const status = document.getElementById('status');
       status.textContent = 'Could not load ' + err.message;
       status.title = err.message;
@@ -362,41 +289,24 @@ function start() {
     });
 }
 
-// The outlines, on their own and before the rest: the rings the lookup's click is answered
-// from, the grey mask, the dashed borough edges, and the view the map opens on. They come
-// with the base map rather than the walk times because the mask is the map's own shape: it
-// is in place before any filter is asked, and the tiles the page opens on are asked for as
-// soon as it is.
+// Draw the outlines, the mask, and the opening view.
 function drawBoroughs(outlines) {
   walk.outlines = outlines;
   const windows = drawnOutlines(walk.outlines);
 
-  // The 19 boroughs' rings, kept for the lookup's click. A click can land under
-  // the grey mask, and Leaflet passes a click on a filled shape on to the map as
-  // well, so the page has to know where its own windows are before it answers
-  // one.
   page.rings = windows.map(function (feature) {
     return ringsOf(feature.geometry);
   }).flat();
 
-  // The mask takes the clicks the parks and metro points miss; redraw() brings
-  // it to the front again.
   page.mask = maskOf(windows);
   if (page.mask) { page.mask.addTo(map); }
 
-  // The 19 boroughs, edged and named on hover, and the opening view: the whole
-  // of what the page draws.
   drawBoroughEdges(windows);
   page.frame = focusBounds(windows);
   if (page.frame) { fitToFrame(page.frame); }
 }
 
-// Fit the map to a frame and hold it there: a drag may go anywhere inside the
-// frame plus a 5% margin - a few hundred metres - and no further, which keeps the
-// island in view without reaching anything the page does not measure; and no zoom
-// may go out past the fitted view, where the mask would fill the map with grey.
-// Zooming in stays free. Both calls are safe to repeat, and both are made twice
-// over a page load.
+// Fit the map to a frame and hold it there.
 function fitToFrame(frame) {
   map.fitBounds(frame);
   map.setMaxBounds(frame.pad(0.05));
@@ -404,61 +314,39 @@ function fitToFrame(frame) {
 }
 
 // --- The walk times: the two filters, and the corners they colour ----------
-//
-// The intersections file already carries each corner's walk for all 22
-// questions, so nothing is fetched: this section reads those answers and
-// colours the corners that pass the filters.
-
-// Five shades per question, dark for the nearest and pale for the farthest,
-// splitting the time asked for rather than an hour.
 const WALK_RAMPS = {
   metro: ['#08324F', '#0E5B85', '#2188BC', '#6FB6DD', '#BFE1F2'],
   park: ['#6B3300', '#94500B', '#BE7420', '#DFA254', '#F4D2A0']
 };
 const WALK_SHADES = 5;
 const WALK_RING = '#141414';           // the dark edge every coloured dot wears
-const WALK_RADII = { 3: 2.5, 4: 3.5, 5: 4.5, 6: 5.5, 7: 7, 'other': 4 };
-// The 19 boroughs' own boundaries: a slate line, thin and half-there, dashed so it
-// reads as the edge of what the page measures rather than as another street on the
-// tiles, and light enough not to compete with the dots drawn over it.
+const WALK_RADII = { 3: 3.5, 4: 4.5, 5: 5.5, 6: 6.5, 7: 8.5, 'other': 5 };
 const EDGE_STYLE = { color: '#334155', weight: 1, opacity: 0.55,
                      dashArray: '5 4', fill: false };
 
-// What the page is drawn from: the features, the layers the filters show and hide,
-// the mask, the frame the map is held to, and drawToken, which marks a draw as the
-// current one. `arming` is the one piece of state the reader sets by hand: whether
-// the next click on the map asks a question or is only a click.
-//
-// The rest is the address field's: `names` is the promise of the street names the
-// field suggests from (with `index` and `fuse`, the two shapes it is searched in),
-// `offers` is the streets the refusal under the field is offering as buttons, `picks`
-// and `at` are the list under the field and the name the arrow keys are on, and
-// `offerToken` is the one thing that says which list is still wanted.
-const page = { dots: null, metro: null, parks: null, parkLayer: null,
+const page = { dots: null, metro: null, parks: null,
                metros: null, walkGroup: null, mask: null, graph: null,
                lookupGroup: null, rings: null, frame: null, answered: false,
                cleared: false, arming: false, drawToken: 0,
+               scope: 'here', counts: null, last: null,
                names: null, index: null, fuse: null, offers: null,
                picks: [], at: -1, typing: null, offerToken: 0 };
 
-// The build's own answers, read from the intersections file: the layers it
-// measured, each layer's walk in a corner's list, its counts per time, the
-// statements for corners with no walk, and the corners the page may colour.
 const walk = {
   outlines: null, layers: null, places: null, byChoice: null, board: null,
   corners: null, edges: null, asked: {}
 };
 
+// The value of a menu.
 function valueOf(id) { return document.getElementById(id).value; }
 
+// A time menu's value, or nothing.
 function minutesOf(id) {
   const value = valueOf(id);
   return value === 'none' ? null : Number(value);
 }
 
-// The questions the menus hold, read from the menus themselves: one entry per
-// menu not left on n/a, with the build's layer for the choices and the minutes
-// asked. The menus are the only record of what is asked; nothing mirrors them.
+// The questions the menus hold.
 function askFilters() {
   const asked = {};
   const park = minutesOf('park-minutes');
@@ -474,17 +362,16 @@ function askFilters() {
   return asked;
 }
 
-// Which of the five shades a walk of so many seconds falls in. A walk at
-// exactly the time asked for is in the last band, not one beyond it.
+// Which of the five shades a walk falls in.
 function shadeOf(seconds, minutes) {
   const band = minutes * 60 / WALK_SHADES;
   return Math.min(WALK_SHADES - 1, Math.floor(seconds / band));
 }
 
+// The colour of one shade of one ramp.
 function shadeColour(family, shade) { return WALK_RAMPS[family][shade]; }
 
-// The five bands a filter's minutes are split into, said the way a walk is
-// said: "under 3 min", then "3 to 6 min", up to the time that was asked for.
+// The five bands' names for a time.
 function shadeLabels(minutes) {
   const band = minutes / WALK_SHADES;
   const labels = [];
@@ -496,12 +383,12 @@ function shadeLabels(minutes) {
   return labels;
 }
 
+// A number, whole when it is one.
 function whole(number) {
   return Number.isInteger(number) ? String(number) : number.toFixed(1);
 }
 
-// A corner that passes both filters wears the two shades mixed channel by
-// channel, a third palette rather than one dot in two colours.
+// Two shades mixed, channel by channel.
 function mixColour(one, other) {
   const channels = [1, 3, 5].map(function (at) {
     const first = parseInt(one.substr(at, 2), 16);
@@ -511,15 +398,12 @@ function mixColour(one, other) {
   return '#' + channels.join('');
 }
 
+// A value for a key cell, or an ellipsis.
 function count(value) {
   return value === null || value === undefined ? '&hellip;' : String(value);
 }
 
-// Whether a shade wants white print on it or the page's ink. Both ramps end in a
-// pale colour white cannot be read on and begin in a dark one the ink would vanish
-// into, so the choice is made from the shade rather than fixed in style.css: WCAG
-// relative luminance, whose 0.198 crossover is where white and the ink are equally
-// legible.
+// White or ink, whichever a shade can carry.
 function inkOn(colour) {
   const value = parseInt(colour.slice(1), 16);
   const channels = [16, 8, 0].map(function (shift) {
@@ -533,10 +417,7 @@ function inkOn(colour) {
 }
 
 // --- Reading the walk times off the map's own file ---------------------
-
-// Everything the filters are answered from, read off the intersections file:
-// the layers, each layer's place, the statements for corners with no walk, and
-// which corners the page may colour.
+// Read the walk times off the intersections file.
 function readWalkData(dots) {
   page.dots = dots;
   walk.layers = dots.walk_layers || [];
@@ -546,10 +427,6 @@ function readWalkData(dots) {
     walk.places[layer.id] = at;
     walk.byChoice[[layer.family, layer.kind, layer.band].join(' ')] = layer;
   });
-  // The file's statements, gathered here under the names this file uses: the
-  // file says "no_street", the page reads walk.board.noStreet. A key that did
-  // not arrive would leave every walk compared against nothing, which reads as
-  // NaN - a value that is not a number, and is false against everything.
   walk.board = { outside: dots.statements.outside,
                  noStreet: dots.statements.no_street,
                  unreachable: dots.statements.unreachable };
@@ -562,18 +439,14 @@ function readWalkData(dots) {
   }
 }
 
-// One corner's walk to one question: the pair the build wrote beside the corner
-// itself - the walk in seconds and the number of the destination it reached -
-// read at the place that layer has in the build's own list of them.
+// One corner's walk to one question, in seconds.
 function walkedOf(number, family) {
   const pair = page.dots.features[number]
     .properties.walk[walk.places[walk.asked[family].layer.id]];
   return { seconds: pair[0], destination: pair[1] };
 }
 
-// The layer a set of choices is. The build made exactly one layer per
-// combination of family, kind and size band, so a combination with none of
-// them is a bug the page can name rather than a blank map.
+// The layer a set of filter choices is.
 function layerFor(family, kind, band) {
   const layer = walk.byChoice[[family, kind, band].join(' ')];
   if (!layer) {
@@ -582,13 +455,10 @@ function layerFor(family, kind, band) {
   return layer;
 }
 
-// The page's own wording in the filter choices, named from the file that
-// answers them.
+// Fill the filter menus from the file's own wording.
 function describeWalk() {
   const data = page.dots;
   const missing = [];
-  // The outlines and the build's measured boroughs must name the same 19, or a
-  // borough is coloured without a walk, or masked with one.
   const measured = data.coverage.boroughs.map(function (entry) {
     return entry.name;
   });
@@ -610,9 +480,7 @@ function describeWalk() {
   }
 }
 
-// A time menu's choices: the build's own ticks beside the value that means n/a.
-// The words are the markup's words too, since a label that changes when the file
-// arrives is a menu renaming itself under the reader.
+// The time menu's choices.
 function minuteChoices(data) {
   return [{ key: 'none', label: 'n/a' }].concat(data.tick_minutes.map(
     function (minute) {
@@ -620,10 +488,7 @@ function minuteChoices(data) {
     }));
 }
 
-// The wording of a menu, from the build rather than from this file, so a
-// question cannot be described in two places at once. A menu whose options are
-// not the build's own choices is named, not relabelled: it offers a choice the
-// build never counted, or cannot ask for one it did.
+// Write one menu's options from the file's labels.
 function fillMenu(id, entries, missing) {
   const select = document.getElementById(id);
   const words = {};
@@ -640,9 +505,7 @@ function fillMenu(id, entries, missing) {
   }
 }
 
-// The 19 boroughs, drawn round as a dashed edge: with the mask covering
-// everything else, they are the windows the map is read through. The edges go
-// to the back, or they would take clicks meant for parks inside them.
+// The dashed edges round the 19 boroughs.
 function drawBoroughEdges(windows) {
   if (!walk.outlines) {
     say('The borough outlines did not come with the base map, so the boroughs ' +
@@ -662,14 +525,12 @@ function drawBoroughEdges(windows) {
   }).addTo(map);
 }
 
+// Write a line in the status bar.
 function say(message) {
   document.getElementById('status').textContent = message;
 }
 
-// Seconds as a reader would say them: minutes under an hour, hours and minutes beyond
-// it, since a walk of seventy minutes is not helped by being called 70. A walk inside
-// a minute is a bound - "< 1 min" - rather than three words standing in a column of
-// figures. escapeHtml() sees to the "<", so it reaches the popup as text.
+// Seconds, the way a reader would say them.
 function formatWalk(seconds) {
   if (seconds < 60) { return '< 1 min'; }
   const minutes = Math.round(seconds / 60);
@@ -679,9 +540,7 @@ function formatWalk(seconds) {
   return hours + ' h ' + (rest < 10 ? '0' + rest : rest) + ' min';
 }
 
-// A walk's length as a reader would say it: whole metres up to a kilometre, then
-// kilometres - to one decimal up to ten of them, and whole above that. A person
-// can picture 1.4 km; nobody pictures 1369 m.
+// A walk's length, the way a reader would say it.
 function formatMetres(metres) {
   const stepped = Math.round(metres);
   if (stepped < 1000) { return stepped + ' m'; }
@@ -691,14 +550,7 @@ function formatMetres(metres) {
 }
 
 // --- The question, asked of one corner ------------------------------------
-//
-// One corner at a time: does it pass every filter that was asked, and if it
-// does, which colour does it wear? The answer is one small record, and it is
-// what both the dot and its popup are drawn from.
-
-// What one corner is, with the filters as they stand: each walk, its shade,
-// and the colour to draw. 'drawn', 'beyond' and 'nothing' separate a corner
-// inside the time, one outside it, and one the build could not measure.
+// What one corner looks like under the filters as they stand.
 function lookOf(number, wanted) {
   const look = { kind: 'drawn', walks: {}, colour: null, gap: null };
   for (let at = 0; at < wanted.length; at += 1) {
@@ -727,12 +579,7 @@ function lookOf(number, wanted) {
 }
 
 // --- Drawing the corners the filters pass ---------------------------------
-//
-// The corners that pass, as dots with a popup each, beside the tally the legend is
-// built from: in come the choices, the minutes asked for and the walks already
-// written on each corner, out go a dot per corner the page may colour and the
-// counts a legend can read.
-
+// An empty tally for the legend.
 function newCounts() {
   const zeros = function () { return [0, 0, 0, 0, 0]; };
   return {
@@ -742,26 +589,15 @@ function newCounts() {
   };
 }
 
-// How many corners are turned into dots before the browser is given the page back.
-// A question that colours nineteen thousand corners builds nineteen thousand
-// markers, each with a popup, and building them in one loop held the main thread for
-// a fifth of a second; the work is the same, but in slices the page answers between
-// one slice and the next.
 const SLICE_CORNERS = 2000;
 
-// Run a slice on the next frame, or now when there are no frames to wait for: under
-// node there is no page to keep responsive and no drawing to do, so the slices run
-// back to back and a check sees the finished draw the moment redraw() returns.
+// Run a slice on the next frame, or now under node.
 function nextFrame(run) {
   if (typeof requestAnimationFrame === 'function') { requestAnimationFrame(run); }
   else { run(); }
 }
 
-// The corners the filters pass, drawn at their own positions with their own
-// popups, plus the tally the legend is built from. Only corners the build
-// measured, inside the 19, are drawn at all. The last slice calls finished, so
-// whatever reads the whole tally waits for it; a token that no longer matches
-// page.drawToken means a new question was asked and this draw is the old one.
+// Draw the passing corners in slices, each with a popup.
 function drawDots(wanted, counts, token, finished) {
   const features = page.dots.features;
   const ids = walk.corners;
@@ -783,9 +619,8 @@ function drawDots(wanted, counts, token, finished) {
       const marker = L.circleMarker(
         [feature.geometry.coordinates[1], feature.geometry.coordinates[0]], {
           radius: WALK_RADII[feature.properties.degree] || WALK_RADII.other,
-          color: WALK_RING, weight: 1, fillColor: look.colour, fillOpacity: 0.95
+          color: WALK_RING, weight: 1.4, fillColor: look.colour, fillOpacity: 0.95
         });
-      // Bound as a function, so the markup is built only when a popup opens.
       marker.bindPopup(function () { return cornerPopup(number, look); });
       page.walkGroup.addLayer(marker);
 
@@ -802,30 +637,11 @@ function drawDots(wanted, counts, token, finished) {
   slice();
 }
 
-// --- Which features are drawn ---------------------------------------------
-//
-// Each family answers to its own filter: a menu left on n/a is the reader saying
-// they do not care about that family, so none of its features are drawn. The layers
-// are made once and taken on and off the map here, which keeps a restored choice
-// drawing the features it asks about.
-function showFeature(layer, asked) {
-  if (!layer || !map) { return; }
-  if (asked && !map.hasLayer(layer)) { layer.addTo(map); }
-  else if (!asked && map.hasLayer(layer)) { map.removeLayer(layer); }
-}
-
-// Everything a filter changes goes through here: the dots, their stack order and the
-// legend, all from one tally. The stack runs borough edges at the back, then parks,
-// dots, the mask, and the metro points on top.
-//
-// The dots arrive in slices, so everything that reads the finished tally waits for
-// the last one. A question asked while the last draw is still being built takes over,
-// and drawToken is what stops the old draw's slices writing into the new one.
+// --- What is always on the map --------------------------------------------
+// Everything a filter changes goes through here.
 function redraw() {
   const wanted = Object.keys(walk.asked);
   const counts = newCounts();
-  showFeature(page.parkLayer, walk.asked.park);
-  showFeature(page.metros, walk.asked.metro);
   if (page.walkGroup) { page.walkGroup.clearLayers(); }
   page.drawToken += 1;
   const token = page.drawToken;
@@ -834,8 +650,6 @@ function redraw() {
     if (token !== page.drawToken) { return; }
     if (page.metros && map.hasLayer(page.metros)) { page.metros.bringToFront(); }
     if (page.mask) { page.mask.bringToFront(); }
-    // The lookup's lines go over the mask as well: they are drawn from an address
-    // the reader chose, and a walk that ends at a dot must not pass under a dot.
     if (page.lookupGroup) {
       page.lookupGroup.eachLayer(function (layer) {
         if (layer.bringToFront) { layer.bringToFront(); }
@@ -844,9 +658,6 @@ function redraw() {
     if (walk.edges) { walk.edges.bringToBack(); }
     drawLegend(counts, wanted);
     checkAgainstBuild(counts, wanted);
-    // What the column says it is showing, said once the draw is done rather than as it
-    // starts: the dots are on the map by now, which is what the walk-time panel's rail
-    // is claiming.
     showMode();
   }
 
@@ -854,8 +665,7 @@ function redraw() {
   else { settle(); }
 }
 
-// What a click on a coloured dot says: the corner's name, its borough, then a
-// line per filter asked, with the walk and what it reached.
+// What a click on a coloured dot says.
 function cornerPopup(number, look) {
   const properties = page.dots.features[number].properties;
   const lines = ['<strong>' + escapeHtml(properties.popup_title) + '</strong>'];
@@ -872,8 +682,7 @@ function cornerPopup(number, look) {
   return lines.join('<br>');
 }
 
-// A destination number is a feature's own number in the parks or metro file,
-// so the name is read there rather than copied here.
+// A destination's name, from its own file.
 function destinationName(family, number) {
   const opened = (family === 'metro' ? page.metro : page.parks).features[number];
   if (!opened) { return 'a place the file no longer holds'; }
@@ -882,31 +691,42 @@ function destinationName(family, number) {
 }
 
 // --- The legend -----------------------------------------------------------
-//
-// The key first, then the question as the filters stand. The key is always the
-// same five bands by five bands, so the table keeps its size and its place in
-// its box under the filters, and only the words below it change.
+// The four marks and the two units, before any question.
+function keyLegend() {
+  return '<p class="key-title">What the map draws</p>' +
+    '<ul class="key" role="list">' +
+      '<li><span class="swatch park" aria-hidden="true"></span>' +
+        'Green space, as the city drew it</li>' +
+      '<li><span class="swatch station" aria-hidden="true"></span>Metro station</li>' +
+      '<li><span class="swatch entrance" aria-hidden="true"></span>Metro entrance</li>' +
+      '<li><span class="swatch corner" aria-hidden="true"></span>' +
+        'Street corner, coloured by its walk</li>' +
+    '</ul>' +
+    '<p class="key-note">Dot size: the number of streets that meet at the corner. ' +
+      'Bands are walking minutes, darkest first; each cell counts the corners in it.</p>';
+}
 
+// The key, the grid, and the question the map is answering.
 function drawLegend(counts, wanted) {
   document.getElementById('legend-body').innerHTML = [
+    keyLegend(),
     legendTable(counts, wanted),
     '<p class="question">' + escapeHtml(questionText(wanted)) + '</p>',
     axisNote(wanted)
   ].join('');
 }
 
-// The question the map is answering, in the build's own words for the choices:
-// a corner is coloured when every walk asked about is inside its own time, and
-// the two times are never added together.
+// The question the map is answering, in words.
 function questionText(wanted) {
   if (!wanted.length) {
-    return 'Nothing is asked yet.';
+    return 'Set a walking time above to colour the map.';
   }
   return 'Walk time to ' + askingText(wanted[0]) + (wanted.length === 1 ? '.' :
     ' and to ' + askingText(wanted[1]) + ': a dot is drawn only where both walks ' +
     'are inside their own time.');
 }
 
+// One family's half of that question.
 function askingText(family) {
   const asked = walk.asked[family];
   if (family === 'metro') {
@@ -918,6 +738,7 @@ function askingText(family) {
     asked.minutes + ' min';
 }
 
+// A choice's label, from the file.
 function labelOf(list, key) {
   const found = page.dots[list].filter(function (entry) {
     return entry.key === key;
@@ -925,36 +746,37 @@ function labelOf(list, key) {
   return found.length ? found[0].label : key;
 }
 
-// A band's name for a table header: the unit is in the note under the key, and a
-// dash and a "less than" keep "24 to 30" and "under 6" inside the fifth of a
-// 300 px panel, where the long spelling filled the whole cell and ran into its
-// neighbours.
+// A band name, short enough for a table header.
 function shortLabel(label) {
   const shorter = label.replace(' min', '').replace('under ', '<');
   return escapeHtml(shorter).replace(' to ', '&ndash;');
 }
 
-// The key: five bands by five bands, whatever is asked. Metro bands run across
-// the top and green-space bands down the left, and each cell is the colour of
-// the pair it stands for with the number of dots drawn that way. A family
-// nobody asked about adds no names and no counts, so its cells stay blank and
-// the grid keeps its shape instead of shrinking to a bar.
+// The key's grid, five bands by five.
 function legendTable(counts, wanted) {
   const both = wanted.length === 2;
   const only = wanted.length === 1 ? wanted[0] : null;
+  if (!wanted.length) { return ''; }
   const across = both ? shadeLabels(walk.asked.metro.minutes)
     : only ? shadeLabels(walk.asked[only].minutes) : null;
   const down = both ? shadeLabels(walk.asked.park.minutes) : null;
+  const askedEdge = ' data-asked';
 
   const head = ['<tr><th></th>'];
   for (let col = 0; col < WALK_SHADES; col += 1) {
-    head.push(across ? '<th>' + shortLabel(across[col]) + '</th>' : '<th></th>');
+    head.push(across
+      ? '<th' + (col === WALK_SHADES - 1 ? askedEdge : '') + '>' +
+        shortLabel(across[col]) + '</th>'
+      : '<th></th>');
   }
   head.push('</tr>');
 
   const rows = [];
   for (let at = 0; at < WALK_SHADES; at += 1) {
-    const row = [down ? '<th>' + shortLabel(down[at]) + '</th>' : '<th></th>'];
+    const row = [down
+      ? '<th' + (at === WALK_SHADES - 1 ? askedEdge : '') + '>' +
+        shortLabel(down[at]) + '</th>'
+      : '<th></th>'];
     for (let col = 0; col < WALK_SHADES; col += 1) {
       row.push(keyCell(counts, wanted, at, col));
     }
@@ -963,9 +785,7 @@ function legendTable(counts, wanted) {
   return '<table class="blend">' + head.join('') + rows.join('') + '</table>';
 }
 
-// One cell of the key: the colour of the pair the row and the column stand for,
-// and how many dots are drawn that way. One question asked puts its five counts
-// along the top row, nearest first; a cell no question reaches is left blank.
+// One cell of the grid: its shade and its count.
 function keyCell(counts, wanted, at, col) {
   if (wanted.length === 2) {
     const here = counts.cells[at][col];
@@ -981,55 +801,51 @@ function keyCell(counts, wanted, at, col) {
   return '<td class="cell blank"></td>';
 }
 
-// A cell's shade and the colour of the number printed on it, as the one attribute
-// they are: the count is set in whichever of white and the page's ink the shade
-// under it can carry, so no cell needs a halo to be legible.
+// A cell's shade, and the colour of the number on it.
 function filled(colour) {
   return ' style="background:' + colour + ';color:' + inkOn(colour) + '"';
 }
 
-// What the key holds, said under it: the grid for two answers at once, the one
-// row of counts for one, and, before anything is asked, what the rows and
-// columns will be - so the paragraph is always there and the column never jumps.
+// The line under the grid, plus the hectare note when asked.
 function axisNote(wanted) {
+  return '<p class="axis">' + axisText(wanted) + hectareNote() + '</p>';
+}
+
+// That line's words.
+function axisText(wanted) {
   if (wanted.length === 2) {
-    return '<p class="axis">Metro bands across, green spaces down, both in ' +
-      'minutes; each cell counts the corners inside both bands.</p>';
+    return 'Metro across, green spaces down, both in minutes; each cell counts ' +
+      'the corners inside both.';
   }
   if (wanted.length === 1) {
-    return '<p class="axis">' + (wanted[0] === 'metro' ? 'Metro' : 'Green spaces') +
-      ' bands in minutes, closest first; each cell is the colour of the corners ' +
-      'inside it, and how many there are.</p>';
+    return 'Bands are walking minutes, closest first; each cell counts the ' +
+      'corners inside it.';
   }
-  return '<p class="axis">Choose a walking time above: five bands, closest first, ' +
-    'dark to pale.</p>';
+  return '';
+}
+
+// The hectare explanation, only for a size question.
+function hectareNote() {
+  const asked = walk.asked.park;
+  if (!asked || asked.layer.band === 'any') { return ''; }
+  return ' A size band is in hectares, and one hectare is 100 m by 100 m.';
 }
 
 // --- Reading the header, and answering it ---------------------------------
-//
-// The controls are the only record of what is asked, so a change reads them again
-// rather than remembering the last change, and a reload that restores a menu answers
-// that choice straight away. Out comes walk.asked - one entry per menu not left on
-// n/a - and a redraw from it.
-
-// Wire the controls once the base map has loaded, then answer whatever they
-// hold: a reload restores a menu's last choice without firing a change, so the
-// page reads the menus rather than assuming they are blank.
+// Wire the filter menus and the reset button.
 function wireFilters() {
   ['park-minutes', 'park-kind', 'park-band', 'metro-minutes', 'metro-kind']
     .forEach(function (id) {
-      document.getElementById(id).addEventListener('change', afterChange);
+      document.getElementById(id).addEventListener('change', function () {
+        setScope('city');
+        afterChange();
+      });
     });
-  // The button under the filters is not a question, so it is wired apart from the menus:
-  // one press puts every one of them back to what it opens in, which is resetFilters()'s
-  // whole job. It is never drawn dead - a page whose menus are all on n/a has the state
-  // the button asks for already, and pressing it then moves nothing and says nothing,
-  // where a button that greyed itself out would take focus off the reader's hands for a
-  // fact the panel's own name already reports.
   const reset = document.getElementById('walk-reset');
   if (reset) {
     reset.addEventListener('click', function () { resetFilters(); });
   }
+  if (Object.keys(askFilters()).length) { setScope('city'); }
   if (document.readyState === 'complete') {
     afterChange();
   } else {
@@ -1037,26 +853,17 @@ function wireFilters() {
   }
 }
 
-// A control was touched: read the header, then redraw. A question the file
-// cannot answer clears the map and names the failure.
+// A filter changed: read the menus and redraw.
 function afterChange() {
   try {
-    // A filter asks the page a different question from the one the arm was for, so
-    // an arm left standing would be about to answer the question the filters have
-    // just taken off the map. It goes down here, before anything is drawn.
     armOff();
     walk.asked = askFilters();
-    // A filter asks the page a different question from one address's five walks,
-    // and the two are not drawn together: asking a filter takes the answer off
-    // the map rather than leaving a reader to work out which is which. Putting the
-    // filters back to n/a leaves the map empty, which the box says rather than
-    // leaving the note about filters showing over filters that show nothing.
     if (Object.keys(walk.asked).length) {
       clearAnswer();
     } else if (page.cleared) {
       page.cleared = false;
-      sayLookup('Nothing is drawn: the filters are back on n/a. Ask about an ' +
-        'address, or set a filter, to draw again.');
+      sayLookup('Nothing is drawn: the filters are back on n/a. Set a filter, ' +
+        'or ask about an address.');
     }
     redraw();
   } catch (error) {
@@ -1067,36 +874,19 @@ function afterChange() {
   }
 }
 
-// An answer and a filter answer the same question - what is within a walk of
-// somewhere - and a map carrying both reads as one answer that contradicts itself:
-// the dots say what is within reach of every corner, the answer says what is within
-// reach of one. So they take turns, both ways round: a filter set to anything but
-// n/a takes the answer off the map and says so in the box the answer was asked from;
-// an answer takes the map from the filters and puts the menus back to n/a, saying so
-// under its own five walks (drawLookup).
-//
-// The menus are put back rather than the drawing hidden behind them, because they
-// are the only record of what is asked everywhere else on the page: a menu left
-// saying "Within 15 min" over a map that draws no dots would be a control that lies
-// about the map under it.
+// Take the address answer off the map for the filters.
 function clearAnswer() {
   if (!page.answered) { return false; }
   page.cleared = true;
-  sayLookup('The answer was taken off the map: the filters are showing instead. ' +
-    'Ask about that address again to bring it back.');
+  sayLookup('The filters are showing instead, so the answer was taken off the ' +
+    'map. Ask about that address again to bring it back.');
   return true;
 }
 
-// The five menus and the state they call "don't care", which is the state they
-// open in and the state an answer needs them in.
 const FILTER_NONE = { 'park-minutes': 'none', 'metro-minutes': 'none',
                       'park-kind': 'any', 'park-band': 'any', 'metro-kind': 'any' };
 
-// A filter was not asked after all, an answer needs the map to itself, or the reader
-// pressed the button under the filters: put every menu back to n/a and redraw from them.
-// What comes back is how many had to be put back, which is 0 on a map with nothing asked,
-// so the common case costs nothing - and a press of that button on a panel already on n/a
-// moves nothing, redraws nothing and says nothing.
+// Put every menu back to n/a.
 function resetFilters() {
   let cleared = 0;
   Object.keys(FILTER_NONE).forEach(function (id) {
@@ -1110,9 +900,7 @@ function resetFilters() {
   return cleared;
 }
 
-// The build's own count for the time asked, compared with the five shades'
-// sum: a mismatch is a bug in this file or in the build. With both filters
-// asked there is no such number, so only one filter is checked.
+// Compare a draw with the build's own count.
 function checkAgainstBuild(counts, wanted) {
   if (wanted.length !== 1) { return; }
   const family = wanted[0];
@@ -1128,18 +916,6 @@ function checkAgainstBuild(counts, wanted) {
 }
 
 // --- The address: a graph, a street name, and a walk made here -------------
-//
-// The two filters are answered by the build: every corner carries its own walk to
-// every kind of destination, so a question about them needs no search. An address
-// cannot be, since nobody knows what a reader will type, so this section turns text
-// into a place, finds the street under it and searches out from it - over the network
-// the build wrote for the purpose, in data/walk_graph.json, and in the browser.
-//
-// The search is Dijkstra's, as in the build: always deal with the nearest corner not
-// yet dealt with, so no corner is given a distance a longer way round could better.
-// What comes back is a distance for every corner and the corner it was reached from,
-// which is enough to draw the route as well as name the walk.
-
 const ADDRESS_GRAPH = 'data/walk_graph.json';
 const SNAP_METRES = 100;       // how far a point may be from the street it is on
 const STREET_TYPO = 0.9;       // how alike two street names must be to be one name
@@ -1151,20 +927,10 @@ const DESTINATION_PARKS = 3;
 const DESTINATION_STATIONS = 2;
 const SNAP_CELL = 200;         // metres across one square of the snapping grid
 
-// Degrees to metres, for the two places this file has to measure in metres alone: how
-// far a click is from a street, and where along a link it landed. The scale is the
-// island's middle latitude, so the error over the island is a part in five hundred,
-// which the snap does not care about: it only has to pick the right street out of the
-// two or three within a hundred metres. Every distance a walk is made of is measured
-// by the build and read out of the file, never recomputed this way.
 const ISLAND_LAT = 45.52;
 const LON_METRES = 111320 * Math.cos(ISLAND_LAT * Math.PI / 180);
 const LAT_METRES = 110540;
 
-// The long form of each short way a reader might write a street's type. The
-// city writes the long form into every name it publishes, so folding both sides
-// this way is what lets "boul. Curé-Labelle" find "Boulevard Curé-Labelle"
-// without the file holding two of every name.
 const STREET_TYPES = {
   boul: 'boulevard', bd: 'boulevard',
   av: 'avenue', ave: 'avenue',
@@ -1176,41 +942,21 @@ const STREET_TYPES = {
   cds: 'cote'
 };
 
-// The types themselves, so the second pass can set the type aside and compare
-// what is left: a reader who types "Sherbrooke Est" has named the street the
-// city calls "Rue Sherbrooke Est", and nothing about the word "rue" says which
-// street is meant.
 const TYPE_WORDS = ['rue', 'avenue', 'boulevard', 'chemin', 'place',
   'croissant', 'montee', 'route', 'cote', 'rang', 'autoroute', 'impasse',
   'allee', 'sentier', 'pont', 'voie', 'square', 'quai', 'terrasse', 'ruelle'];
 
-// Every way an ordinal is written on this island, and the one way the city writes it:
-// 5e in the file, 5th in English, 5eme with or without its accent (which the fold below
-// has already taken), and 1er for a first. Each is folded to e, so that "5th Avenue"
-// and "5e Avenue" are one name before any pass compares two names.
 const ORDINAL_SUFFIX = { e: 'e', er: 'e', ere: 'e', re: 'e',
                          eme: 'e', ieme: 'e',
                          th: 'e', st: 'e', nd: 'e', rd: 'e' };
 
-// One word with its ordinal folded: "5th" is "5e", "5e" is left as it is, and a word
-// that is only a number is not an ordinal at all and is left alone. Only a word that
-// opens with a number is touched, so no street's own name is ever rewritten.
+// One word with its ordinal folded.
 function ordinalWord(word) {
   const parts = word.match(/^(\d+)([a-z]+)$/);
   return parts && ORDINAL_SUFFIX[parts[2]] === 'e' ? parts[1] + 'e' : word;
 }
 
-// A street name as this file compares them: lower case, no accents, one space
-// between words, no punctuation, the type spelled out, and the ordinal in the one
-// spelling the city uses. Two names that tidy to the same text are the same street
-// to every pass below, which is exactly the point: the city writes "Rue de la
-// Gauchetière" and "Rue De La Gauchetière" on different troncons of the one street,
-// and a reader writes "5th Avenue" for the street the city calls "5e Avenue".
-//
-// The ordinal written as its own word is made one word first - "5 e", "5 th" and
-// "1 er" are one ordinal - and only where the word stands alone: "1435 St-Denis" is a
-// number and a saint, not a thousand four hundred and thirty-fifth, so the short
-// form of "saint" is not read as an ordinal when a hyphen follows it.
+// One spelling of a name, for comparing two names.
 function tidy(text) {
   return String(text)
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -1226,44 +972,28 @@ function tidy(text) {
     .join(' ');
 }
 
-// The same name with its type word taken off the front, for the second pass.
+// The same name with its type word set aside.
 function withoutType(key) {
   const words = key.split(' ');
   return words.length > 1 && TYPE_WORDS.indexOf(words[0]) >= 0
     ? words.slice(1).join(' ') : key;
 }
 
-// The same name with its ordinal set aside, for the third pass: a reader who writes
-// "5 Avenue" or "Avenue 5" has named the street the city files as "5e Avenue", and
-// nothing about leaving the e off says they mean a different street. Only the e that
-// tidy() writes is taken off - a name with no ordinal in it comes back as it was.
+// The same name with its ordinal set aside.
 function ordinalFree(key) {
   return key.replace(/\b(\d+)e\b/g, '$1');
 }
 
-// The words of a name in alphabetical order, for the fourth pass: the file holds
-// "Avenue Fifth", a reader may well write "Fifth Avenue", and the two are one street
-// in one order only in the city's file.
+// The same name with its words sorted.
 function anyOrder(key) {
   return key.split(' ').sort().join(' ');
 }
 
-// How alike two names are, from 0 to 1: one less the share of the longer name that has
-// to be changed to turn it into the other, a letter changed, added or dropped counting
-// one each. Counting letters rather than shared pairs keeps "Sherbrook" next to
-// "Sherbrooke" at the cost of one letter in eighteen - a dropped letter breaks the two
-// pairs on either side of it - and still keeps "Rue Sherbrooke Est" away from "Rue
-// Sherbrooke Ouest": they differ by two letters, one name in nine, in the one word
-// that says which street is meant.
+// How alike two names are, from 0 to 1.
 function similarity(one, other, floor) {
   if (one === other) { return 1; }
   const longest = Math.max(one.length, other.length);
   if (!longest) { return 0; }
-  // Two names whose lengths are far apart cannot come within reach however
-  // their letters fall, since every missing letter has to be made up - so they
-  // are dropped without being counted. The reach is the lowest score still worth
-  // having: STREET_TYPO where a name has to be one name, and lower where the
-  // field is offering names and half a name is still worth offering.
   const reach = floor === undefined ? STREET_TYPO : floor;
   if (Math.abs(one.length - other.length) > longest * (1 - reach)) {
     return 0;
@@ -1271,9 +1001,7 @@ function similarity(one, other, floor) {
   return 1 - distance(one, other) / longest;
 }
 
-// How many single letters have to be changed to turn one name into the other:
-// one row of numbers at a time, each cell the cheapest of the three ways there -
-// keep the letter, change it, or leave one out.
+// The letter-change distance between two names.
 function distance(one, other) {
   let before = [];
   for (let at = 0; at <= other.length; at += 1) { before.push(at); }
@@ -1291,16 +1019,8 @@ function distance(one, other) {
   return before[other.length];
 }
 
-
 // --- Reading the graph once into the shape the lookups want ----------------
-
-// The graph as the lookups use it: the file's own lists, plus five things
-// built from them once and used by every lookup after - the streets gathered
-// under their tidied names, under those names with the type word set aside, with
-// the ordinal set aside and with the words in any order, and the links filed by
-// square for the snapping. The four name indexes answer four ways of writing the
-// same street, and each is filled first-wins: two spellings that tidy alike are
-// one street, so the second one found has nothing to add.
+// Read the graph into the shapes the lookups want.
 function prepareGraph(document) {
   const graph = document;
   graph.groups = [];                  // one per distinct street name
@@ -1308,9 +1028,6 @@ function prepareGraph(document) {
   graph.bareAt = {};                  // the same, with the type word taken off
   graph.ordAt = {};                   // the same, with the ordinal set aside
   graph.sortAt = {};                  // the same, with the words in any order
-  // Two spellings of one name are one street here, so their troncons are
-  // gathered together: a reader who types the name one way still finds the
-  // block the city wrote the other.
   document.names.forEach(function (name, index) {
     const key = tidy(name);
     if (graph.groupAt[key] === undefined) {
@@ -1338,25 +1055,6 @@ function prepareGraph(document) {
   return graph;
 }
 
-// The street a piece of text names, as a place in graph.groups, or a record of the
-// names that came closest. Five passes, in the order a reader's guess should be
-// trusted: the name as written, which is the one answer that cannot be wrong; the name
-// with its type word set aside, which is how "Sherbrooke Est" finds "Rue Sherbrooke
-// Est"; the name with its ordinal set aside, which is how "5 Avenue" finds "5e
-// Avenue"; the name with its words in another order, which is how "Fifth Avenue" finds
-// "Avenue Fifth"; and the closest name in the file, taken only when a mistyped letter
-// is the likelier story - which keeps "Curé-Labelle", a Laval street this file has no
-// troncon for, from being answered with a Montreal street that merely looks like it.
-//
-// The two middle passes are safe because they are one-to-one over the file: the
-// build's own check refuses a graph in which two streets share a name with the
-// ordinal set aside, or share one with the words re-ordered, so "5 Avenue" has one
-// answer and it is the fifth. A threshold loosened far enough to catch 5 and 5e as a
-// near miss would also tie "5e Avenue" with "9e Avenue", which is why the ordinal is
-// folded rather than guessed at.
-//
-// Every answer says how it was reached, so the page can print the street it settled
-// on: a guess a reader can see is a guess they can correct.
 function findStreet(graph, text) {
   const wanted = tidy(text);
   const bare = withoutType(wanted);
@@ -1366,9 +1064,6 @@ function findStreet(graph, text) {
     const score = Math.max(similarity(wanted, group.key),
                            similarity(bare, group.bare));
     if (!best || score > best.score) { best = { index: index, score: score }; }
-    // Kept whether or not it is close enough, so that a refusal can name the
-    // three streets that came nearest: a reader who has typed "Sherbrook" can
-    // see the spelling the city uses and try again.
     nearest.push({ index: index, score: score, name: graph.names[group.names[0]] });
   });
   nearest.sort(function (one, other) { return other.score - one.score; });
@@ -1384,9 +1079,6 @@ function findStreet(graph, text) {
              score: similarity(bare, graph.groups[index].bare),
              nearest: closest };
   }
-  // The ordinal the reader left off, or wrote the English way, which tidy() has
-  // already folded: "5 Avenue", "5th Avenue" and "5e Avenue" are one text by now, and
-  // the index says which street answers to it.
   const flat = ordinalFree(wanted);
   const flatBare = ordinalFree(bare);
   const ordinal = graph.ordAt[flat] !== undefined ? graph.ordAt[flat]
@@ -1409,19 +1101,6 @@ function findStreet(graph, text) {
   return { found: false, nearest: closest };
 }
 
-// The streets a reader most likely meant, in the order to offer them: the three a
-// refusal turns into buttons, and the six the field lists while a name is being typed.
-// A name is scored the way findStreet trusts names - the exact key, then the ordinal
-// set aside, then the words in another order, then letters in common - and, when a
-// number came with it, the streets that hold that number are offered first: a reader
-// who typed 5555 5 Avenue wants the fifth avenue with a 5555 on it, and saying which
-// street that is beats refusing the address.
-//
-// floor is how little a name may have in common and still be offered: the field's own
-// list is generous, because a reader is still typing, while a refusal's buttons are held
-// to a resemblance close enough to be the same name - under the typo threshold, since a
-// name that close would have been found, and far enough above it that a street of another
-// city is not answered with a menu of Montreal streets that merely share letters.
 function suggestStreets(graph, text, number, count, floor) {
   const lowest = floor === undefined ? SUGGEST_FLOOR : floor;
   const wanted = tidy(text);
@@ -1455,10 +1134,7 @@ function suggestStreets(graph, text, number, count, floor) {
   return found.slice(0, count || SUGGEST_SHOWN);
 }
 
-// The number and the street in a line of text: "4250 Rue Sherbrooke Est". A
-// line with no number in front of it names no place on a street that has
-// hundreds of numbers along it, so it is refused here rather than matched to
-// whichever end of the street comes first.
+// The number and the street in a line of text.
 function splitAddress(text) {
   const asked = String(text).trim().match(/^(\d+)\s*(.*)$/);
   if (!asked || !asked[2]) { return null; }
@@ -1466,18 +1142,7 @@ function splitAddress(text) {
 }
 
 // --- A number on a street, and the point it stands at ----------------------
-
-// Where along its street a number lies: one of the troncon's two sides and the share of
-// the range from its first end. A troncon that holds the number is taken whole and the
-// number placed its share of the way from DEB to FIN, the two ends in the order the
-// city drew them - read backwards, the sides swap and the number lands at the far end
-// of its block, which is the one way this placement can be out by hundreds of metres.
-//
-// When no troncon of the street holds the number, the nearest block end within
-// NEAR_BLOCK is used and the distance reported, because a street whose numbers the city
-// stopped publishing at some block still has a house at the end of it. Beyond that
-// distance nothing is placed: an address invented at the end of a street is worse than
-// a refusal, since every walk drawn from it would start somewhere nobody asked about.
+// Where along its street a number lies.
 function findNumber(rows, number) {
   let held = null;
   let near = null;
@@ -1506,10 +1171,7 @@ function findNumber(rows, number) {
   return held || near;
 }
 
-// The point a number stands at, in the degrees the map is drawn in: its share
-// of the way along the troncon its side belongs to. The troncon's two ends are
-// corners of the network, so the point is on the network by construction, and
-// the snap below finds the street it is already standing on.
+// The point a number stands at.
 function pointOn(graph, found) {
   const start = graph.nodes[found.row[1]];
   const end = graph.nodes[found.row[2]];
@@ -1517,11 +1179,7 @@ function pointOn(graph, found) {
           start[1] + (end[1] - start[1]) * found.share];
 }
 
-// The whole of what a line of text resolves to: the number, the street it named and
-// how it named it, the troncon and side the number was placed on, and the point. Each
-// refusal comes back as its own kind, because each has its own sentence to write: a
-// name this file does not have and a number this street does not have are different
-// mistakes, and a reader can only put right the one they made.
+// What a line of text resolves to.
 function addressPoint(graph, text) {
   const asked = splitAddress(text);
   if (!asked) { return { kind: 'no-number' }; }
@@ -1540,11 +1198,7 @@ function addressPoint(graph, text) {
 }
 
 // --- The network under a point --------------------------------------------
-
-// The links filed by 200 m square, so the snap compares a point with the
-// handful of links around it rather than with all 274,085 of them. A link goes
-// under every square its box touches: a link can run across several, and the
-// point may be over any part of it.
+// The links filed by 200 m square, for snapping.
 function linkGrid(graph) {
   const cells = {};
   graph.links.forEach(function (link, index) {
@@ -1564,8 +1218,7 @@ function linkGrid(graph) {
   return cells;
 }
 
-// How far a point is from one link and where along it it lands: the distance in
-// metres, the share of the link from its first corner, and the link's length.
+// How far a point is from one link, and where it lands.
 function nearestOnLink(graph, index, point) {
   const link = graph.links[index];
   const start = graph.nodes[link[0]];
@@ -1581,10 +1234,7 @@ function nearestOnLink(graph, index, point) {
            metres: Math.hypot(across - share * along, up - share * rise) };
 }
 
-// The nearest link to a point, within reach of it in metres, or null when the
-// point is not near a street at all. A point is compared with the links in its
-// own square and the eight around it: a square is 200 m across and the reach is
-// 100 m, so no link within reach of the point can be in a square further off.
+// The nearest link to a point, within reach.
 function snapToNetwork(graph, point, reach) {
   const cx = Math.floor(point[0] * LON_METRES / SNAP_CELL);
   const cy = Math.floor(point[1] * LAT_METRES / SNAP_CELL);
@@ -1603,16 +1253,9 @@ function snapToNetwork(graph, point, reach) {
 }
 
 // --- The search ------------------------------------------------------------
-
-// How many of the file's length units there are in a metre. The build writes
-// every length in centimetres, so the divisions here are the only place this
-// file knows that.
 const GRAPH_PARTS = 100;
 
-// The corners' links, laid out in one run: each corner's links follow one
-// another in a single list, so the search steps through an array to visit a
-// corner's neighbours instead of looking anything up. It is built on the first
-// search, so a page nobody gives an address to never pays for it.
+// The corners' links in flat arrays, built once.
 function prepareSearch(graph) {
   if (graph.start) { return graph; }
   const corners = graph.nodes.length;
@@ -1639,19 +1282,7 @@ function prepareSearch(graph) {
   return graph;
 }
 
-// Dijkstra from a point on the network, as the build runs it: always deal with the
-// nearest corner not yet dealt with, so a corner's distance is settled before it is
-// used to settle another's, and every distance that comes out is the shortest way
-// there is.
-//
-// The reader's point is a spot part-way along a link, not a corner, so the search
-// begins at both ends of that link with the distance from the point to each already
-// covered: the two ends carry the address's distance and every other corner is
-// reached from one of them the usual way, with no corner made for the address.
-//
-// Returns the distance to every corner, and the corner each was reached from.
-// The corner the walk started at has none behind it, which is where the route
-// below stops reading backwards.
+// Dijkstra from a point on the network.
 function walkNetwork(graph, seeds) {
   prepareSearch(graph);
   const corners = graph.nodes.length;
@@ -1671,8 +1302,6 @@ function walkNetwork(graph, seeds) {
     key[other] = far;
   }
 
-  // The nearest corner is always at the top of the heap, so the search never
-  // has to look for it: a new corner climbs until its own parent is nearer.
   function push(corner, distance) {
     heap.push(corner);
     key.push(distance);
@@ -1716,9 +1345,6 @@ function walkNetwork(graph, seeds) {
 
   while (heap.length) {
     const here = pop();
-    // A corner can be pushed more than once, each time a shorter way to it is
-    // found. Only the shortest of those is worth spreading out from, and the
-    // others are thrown away here rather than being walked out of twice.
     if (here.metres > metres[here.corner]) { continue; }
     const last = graph.start[here.corner + 1];
     for (let at = graph.start[here.corner]; at < last; at += 1) {
@@ -1734,13 +1360,7 @@ function walkNetwork(graph, seeds) {
   return { metres: metres, came: came };
 }
 
-// The nearest destinations of one family, from the distances the search found: for
-// each destination the shortest of its gateways, then the nearest few of those. A
-// destination whose every gateway went unreached is left out, because a park on a
-// piece of network the island does not join is a park no walk here can reach, and
-// listing it with no walk would be the worse answer. The gateway's own stub is added
-// to the walk: the search stops on the pavement, and the last few metres are the ones
-// from the pavement to the door or the park's edge.
+// The nearest destinations of one family.
 function nearestDestinations(graph, metres, destinations, count) {
   const found = [];
   destinations.forEach(function (destination) {
@@ -1762,11 +1382,7 @@ function nearestDestinations(graph, metres, destinations, count) {
   return found.slice(0, count);
 }
 
-// The corners a walk went through, from where it started to the gateway it
-// ended at: each corner's own corner read backwards, to the one with none
-// behind it. The reader's own point is not a corner and is not in here: it lies
-// on the link the search started from, and the caller draws the line from it to
-// the first corner, which is the stretch of that link already walked.
+// The corners a walk went through.
 function routeOf(graph, came, target) {
   const corners = [];
   let corner = target;
@@ -1778,14 +1394,8 @@ function routeOf(graph, came, target) {
   return corners.map(function (index) { return graph.nodes[index]; });
 }
 
-// One lookup, from the point the reader gave: the walk to the nearest three green
-// spaces and the nearest two stations, each with the metres walked, the seconds that
-// makes at the build's walking speed, and the line to draw.
-//
-// Both families come out of one search, since one search already has the distance to
-// every corner: asking twice would walk the whole network twice to answer two halves
-// of the same question.
-function lookupAt(graph, point, reach) {
+// One lookup, from a point: the walks and their lines.
+function lookupAt(graph, point, reach, counts) {
   const snap = snapToNetwork(graph, point, reach || SNAP_METRES);
   if (!snap) { return { kind: 'no-street', point: point }; }
   const link = graph.links[snap.link];
@@ -1796,8 +1406,9 @@ function lookupAt(graph, point, reach) {
   ];
   const searched = walkNetwork(graph, seeds);
   const walks = [];
-  [['park', graph.parks, DESTINATION_PARKS],
-   ['metro', graph.stations, DESTINATION_STATIONS]]
+  const wanted = counts || countsNow();
+  [['park', graph.parks, wanted.park],
+   ['metro', graph.stations, wanted.metro]]
     .forEach(function (family) {
       nearestDestinations(graph, searched.metres, family[1], family[2])
         .forEach(function (found) {
@@ -1813,60 +1424,54 @@ function lookupAt(graph, point, reach) {
   return { kind: 'found', point: point, snap: snap, walks: walks };
 }
 
-// --- The lookup on the page -----------------------------------------------
-//
-// The engine above answers a question about a place; this is the page's part of it -
-// the box to type in, the click to answer, the five lines and the list. The graph is
-// fetched on the first question rather than with the rest of the page, because it is
-// the fifth file and a reader who only ever uses the filters never downloads it.
+// How many of each kind an answer holds.
+function countsNow() {
+  return page.counts || { park: DESTINATION_PARKS, metro: DESTINATION_STATIONS };
+}
 
-// The two families' lines, in the dark end of the palette the filters already
-// use, so a lookup's lines read as the same two things the dots stand for and
-// not as a seventh kind of mark to interpret.
+// Read the two count menus.
+function readCounts() {
+  const known = countsNow();
+  page.counts = { park: countAsked('park-count', known.park),
+                  metro: countAsked('metro-count', known.metro) };
+  return page.counts;
+}
+
+// One count menu, or the fallback.
+function countAsked(id, fallback) {
+  if (typeof document === 'undefined') { return fallback; }
+  const field = document.getElementById(id);
+  const value = field ? Number(field.value) : NaN;
+  return value >= 1 && value <= 5 && value % 1 === 0 ? value : fallback;
+}
+
+// --- The lookup on the page -----------------------------------------------
 const LOOKUP_STYLE = {
-  park: { color: WALK_RAMPS.park[0], weight: 4, opacity: 0.95 },
-  metro: { color: WALK_RAMPS.metro[0], weight: 4, opacity: 0.95 }
+  park: { color: WALK_RAMPS.park[0], weight: 3.5, opacity: 0.95 },
+  metro: { color: WALK_RAMPS.metro[0], weight: 3.5, opacity: 0.95 }
 };
-// The reader's own point, marked the way a map marks where its reader stands: a soft
-// halo with a dark core inside it, both in the panel's navy, so "here I am" reads at
-// a glance and does not look like a third kind of destination beside the brown parks
-// and the blue stations.
+const LOOKUP_CASING = { color: '#FFFFFF', weight: 8, opacity: 0.75,
+                        interactive: false };
 const LOOKUP_HALO = { radius: 17, stroke: false, fillColor: '#1F2D5A',
                       fillOpacity: 0.16 };
 const LOOKUP_START = { radius: 7, color: '#ffffff', weight: 2.5,
                        fillColor: '#1F2D5A', fillOpacity: 1 };
-// A park the answer names is drawn as the city drew it, in a green dark enough to read
-// over the grey mask: the parks layer answers to a menu that may be left on n/a, and a
-// walk that ends "in Parc La Fontaine" is only useful if that shape can be found.
-const LOOKUP_PARK = { color: '#1B5E20', weight: 2, opacity: 0.9,
-                      fillColor: '#7CC47F', fillOpacity: 0.35 };
+const LOOKUP_PARK = { color: '#0B3D0F', weight: 3, opacity: 0.95,
+                      fillColor: '#A5D6A7', fillOpacity: 0.45 };
+const LOOKUP_PARK_HALO = { color: '#FFFFFF', weight: 8, opacity: 0.8,
+                           fill: false, interactive: false };
 const LOOKUP_ZOOM = 16;    // the closest the map is taken to an answer
 const LOOKUP_PAD = 40;     // pixels of margin round the six points fitted
 
-// The one question this page asks anything but its own data, and the one thing it is
-// allowed to be told: how the city spells a street it has never heard of. Photon is a
-// free geocoder that needs no key, which is what makes it usable from a static page at
-// all - every service that places an address properly wants a key, and a key on a
-// public page is a key given away.
-//
-// Its answers are read for their names and nothing else: the coordinates go in the bin,
-// because a service that puts 4250 Rue Sherbrooke Est seven kilometres from where it is
-// cannot be trusted to put it anywhere, while the city's own file of street numbers can.
 const PHOTON_ASSIST = true;
 const PHOTON_URL = 'https://photon.komoot.io/api/';
 const PHOTON_LIMIT = 5;
 const PHOTON_WAIT = 3000;              // milliseconds before the question is dropped
 const PHOTON_AT = { lat: ISLAND_LAT, lon: -73.58 };
 
-// One answer per spelled street, for the length of the visit: a reader who asks
-// twice about the same misspelling asks Photon once, which is what its usage
-// policy asks of a page that cannot cache anything but its own memory.
 const photon = { spelt: {} };
 
-// The street names in Photon's answer, in the order it ranked them. Only a
-// street inside Montreal counts: the point of the question is to re-spell a name
-// the city's own file may hold, and a result from Laval or Longueuil is another
-// city's street, on which this map measures nothing.
+// The street names in Photon's answer, Montreal only.
 function namesOfPhoton(answer) {
   const features = answer && answer.features ? answer.features : [];
   const names = [];
@@ -1879,9 +1484,7 @@ function namesOfPhoton(answer) {
   return names;
 }
 
-// Photon, asked for the spelling of one street: one attempt, a few seconds, and
-// an empty answer rather than an error, because a refusal is what happens when
-// a stranger cannot help.
+// Photon, asked for the spelling of one street.
 function askPhoton(text) {
   return new Promise(function (resolve) {
     let settled = false;
@@ -1911,10 +1514,7 @@ function askPhoton(text) {
   });
 }
 
-// The address asked again with each spelling Photon offers for its street, until
-// one is a name the city's file holds. What comes back is the address placed on
-// that spelling, or null when none of them is a street this map measures - which
-// is what happens for a street of Laval, however well it is spelled.
+// The address asked again with each spelling Photon offers.
 function reSpell(graph, split) {
   const key = tidy(split.street);
   if (!photon.spelt[key]) {
@@ -1932,10 +1532,7 @@ function reSpell(graph, split) {
   return photon.spelt[key];
 }
 
-
-// The graph, once a visit. What is kept is the promise rather than the graph, so
-// two clicks in the same second share one download instead of starting two, and
-// a download that fails is forgotten rather than remembered as the answer.
+// The street graph, fetched once a visit.
 function loadGraph() {
   if (!page.graph) {
     page.graph = loadGeojson(ADDRESS_GRAPH).then(function (document) {
@@ -1947,78 +1544,34 @@ function loadGraph() {
 }
 
 // --- Arming the map --------------------------------------------------------
-//
-// A click on the map is not a question by itself: a reader panning, dismissing a popup
-// or touching the map would otherwise have the page ask about wherever the press landed
-// and take the filters off the map to answer. The map is armed first, by the button
-// under the address field, and the click that answers puts the arm down: one arm is
-// good for one answer, and a click meant for nothing means nothing.
-//
-// The rule is one function of two facts - whether the map is armed, and what the click
-// landed on - kept apart from the document and from Leaflet so the checks under node
-// can run it. There are three answers:
-//
-//   'layer'    the click landed on something the page draws: its own popup is the
-//              answer, armed or not, and the arm is left as it was - looking at two
-//              parks in a row should not mean pressing the button twice.
-//   'nothing'  the map was not armed: the click is only a click.
-//   'ask'      the map was armed and the click landed on it, or on the grey mask -
-//              a question about a place this map does not measure, which deserves the
-//              sentence in the box rather than silence.
+// What one click on the map means.
 function clickMeans(event, armed) {
   if (event.layer && event.layer !== page.mask) { return 'layer'; }
   return armed ? 'ask' : 'nothing';
 }
 
-// What the hint under the field says, resting and armed. At rest it says nothing at
-// all: the sentence at the top of the column names both ways in, and the field's
-// placeholder shows the shape of an address, so a standing instruction is a line a
-// reader reads once and then keeps scrolling past. Armed, it is the only place that
-// says in words what the next click will do - the button's blue fill and the ring
-// round the map are shapes - and it is one line replaced rather than appended, so a
-// reader is never read two instructions at once.
 const HINT_RESTING = '';
-const HINT_ARMED = 'The map is armed: click a point to ask about it. Escape, or ' +
-  'the button again, puts it down.';
+const HINT_ARMED = 'Map armed: click a point to ask about it. Escape, or the ' +
+  'button again, puts it down.';
 
-// The live region is in the page at all times, empty at rest, so arming it is a change
-// to something already there rather than an insertion - a region taken out of the
-// accessibility tree, or one added at the moment it has something to say, is announced
-// by nothing. An empty line has no height, so the panel is as tight as it was when the
-// instruction stood there.
+// Write the line under the field.
 function setHint(text) {
   if (typeof document === 'undefined') { return; }
   const hint = document.getElementById('lookup-hint');
   if (hint) { hint.textContent = text; }
 }
 
-// The word in one of the two panels' names, if the page has that panel.
+// Write one of the two panels' state words.
 function setState(id, text) {
   const said = document.getElementById(id);
   if (said) { said.textContent = text; }
 }
 
-// Which of the column's two panels the map is showing, said on both of them at once.
-//
-// The page has two ways to colour the map and they take turns (see clearAnswer), so one
-// of them is always the one the map is showing. That is drawn, not told: a rail of the
-// accent down the live panel's edge, the panel's name taken to the page's ink and its
-// glyph to the accent. The words in the two names repeat it for a reader who reads them,
-// and both words are in the page whatever the map is doing - only the text changes, so
-// nothing appears or disappears as a reader uses the page.
-//
-// Read off the state the map is already kept in rather than passed in, so the two cannot
-// disagree: an answer wins over the filters, which is the order the page lives by - an
-// answer takes the map from the filters (drawLookup) and a filter takes it back
-// (clearAnswer). Called from the three places that state changes: the end of a draw
-// (settle), the end of an answer (drawLookup) and the box that speaks for the lookup
-// (sayLookup), which is what every clearing and every refusal goes through.
+// Which panel the map is showing, said on both.
 function showMode() {
   if (typeof document === 'undefined') { return; }
   const mode = page.answered ? 'address'
     : Object.keys(walk.asked).length ? 'walks' : 'none';
-  // A page stood in for by a stand-in document may have no body, and a page with no
-  // document has nothing to write to at all: guarded the way armMark() guards its own.
   const body = document.body;
   if (body && body.classList) {
     body.classList.toggle('mode-walks', mode === 'walks');
@@ -2030,11 +1583,7 @@ function showMode() {
     : mode === 'walks' ? 'not showing' : 'no answer yet');
 }
 
-// Everything that says the map is armed, said in one place: the record the click
-// reads, the button's own pressed state, the class that draws the ring round the
-// map, and the hint. A page with no document - the checks under node - has nothing
-// to say it to, and a page stood in for by a stand-in document may have no body, so
-// each write is guarded the way showPanel() guards its own.
+// Everything that says the map is armed.
 function armMark(on) {
   if (typeof document === 'undefined') { return; }
   const button = document.getElementById('lookup-arm');
@@ -2044,38 +1593,28 @@ function armMark(on) {
   setHint(on ? HINT_ARMED : HINT_RESTING);
 }
 
+// Arm the map.
 function armOn() {
   page.arming = true;
   armMark(true);
 }
 
-// Putting the arm down when it is already down says nothing: every answer calls this,
-// and a reader who never armed the map must not have the hint rewritten under them by a
-// lookup they asked for in words.
+// Put the arm down.
 function armOff() {
   if (!page.arming) { return; }
   page.arming = false;
   armMark(false);
 }
 
-// The box and the map, wired once the base map is up. The form is what catches
-// the button and the Enter key alike; the map's own click is the other way to
-// ask, and both end in the same answer.
+// Wire the box and the map's click.
 function wireLookup() {
   document.getElementById('lookup-form').addEventListener('submit',
     function (event) {
       event.preventDefault();
-      // Words are the same question as a click, and one answer puts the arm down
-      // whichever way it was asked for. The list under the field goes with them: the
-      // question has been asked, so there is nothing left to suggest.
       armOff();
       closeSuggestions();
       lookupTyped(document.getElementById('lookup-text').value);
     });
-  // The streets a refusal offers are buttons: taking one puts the city's spelling in
-  // the field and asks again, which is the correction the reader would otherwise have
-  // had to type from a name printed across the box. Delegated from the box, since
-  // every refusal writes the box afresh and the buttons are new each time.
   document.getElementById('lookup-body').addEventListener('click', function (event) {
     const button = event.target.closest ? event.target.closest('.pick') : null;
     if (!button || !page.offers) { return; }
@@ -2091,10 +1630,6 @@ function wireLookup() {
       if (page.arming) { armOff(); } else { armOn(); }
     });
   }
-  // Escape puts it down. The button is the way in and the way out, but a reader who
-  // armed the map and thought better of it must not have to find a button in a
-  // column that may be folded away or scrolled; the whole document listens, and
-  // nothing else on this page answers that key.
   document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape') { armOff(); }
   });
@@ -2107,40 +1642,32 @@ function wireLookup() {
   wireSuggestions();
 }
 
+// Wire the two count menus.
+function wireCounts() {
+  ['park-count', 'metro-count'].forEach(function (id) {
+    const menu = document.getElementById(id);
+    if (!menu) { return; }
+    menu.addEventListener('change', function () {
+      readCounts();
+      const last = page.last;
+      if (!last || !page.graph) { return; }
+      const found = lookupAt(page.graph, last.point);
+      if (found.kind !== 'found') { return; }
+      drawLookup(last.point, found, last.label, last.how);
+    });
+  });
+}
+
 // --- The streets the field offers while a name is typed --------------------
-//
-// The lookup itself is silent until Enter: a reader who has typed half a name and
-// pressed nothing is told nothing, which is the right answer to a question not yet
-// asked. The list under the field is the other half of that - the names the file holds
-// that answer to what has been typed, offered while it is being typed, so a reader
-// learns the city's spelling (5e Avenue, not 5th) before being refused for not knowing
-// it, and can take it with one press instead of typing it again.
-//
-// The names come from data/street_names.json, which is the graph's own list written on
-// its own: a tenth of a megabyte against the graph's thirteen, so the list can be up
-// before anything has been asked, and it is fetched on the first press into the field
-// rather than with the page, so a reader who never types an address never pays for it.
 const STREET_NAMES = 'data/street_names.json';
 const SUGGEST_AT = 2;        // characters of a name before the list may open
 const SUGGEST_WAIT = 120;    // milliseconds after the last key before the list is built
 const SUGGEST_RECALL = 40;   // names the search hands over before the page orders them
 
-// Fuse is the search over the names: five kilobytes, no dependencies, and a score for
-// every name it hands back. It is given the keys tidy() writes - both the city's name
-// and the same name with the ordinal set aside - so the ordinal a reader typed and the
-// ordinal the city writes are one string before the search begins.
-//
-// Its score is not the order the list is shown in. Fuse matches inside a word, so "5e"
-// answers for the "5e" in "15e Avenue" as readily as for the "5e" of "5e Avenue", and
-// two streets that share an ordinal are not two spellings of one street. The page
-// orders what Fuse finds (see suggestionScore) and shows the first six.
 const FUSE_OPTIONS = { keys: ['key', 'flat'], includeScore: true, threshold: 0.5,
                        ignoreLocation: true, minMatchCharLength: 2 };
 
-// The names, fetched once, and the two shapes they are searched in: one row per name
-// with the key tidy() makes of it and the same key with the ordinal set aside. A page
-// that cannot have them - a file left out of the folder - simply has no list, and the
-// lookup is exactly what it was: the suggestions are an offer, never the answer.
+// The street names, fetched once.
 function loadNames() {
   if (!page.names) {
     page.names = loadGeojson(STREET_NAMES).then(function (names) {
@@ -2149,10 +1676,6 @@ function loadNames() {
         ? new Fuse(page.index, FUSE_OPTIONS) : null;
       return names;
     }, function (error) {
-      // A page without the list is a page without suggestions, which is no worse than
-      // the page was before them: the failure is said in the console, the promise is
-      // forgotten so the next press into the field asks again, and the lookup itself
-      // never learns that the list was missing.
       console.error(error);
       page.names = null;
       return null;
@@ -2161,6 +1684,7 @@ function loadNames() {
   return page.names;
 }
 
+// The names, in the shapes the search uses.
 function namesIndex(names) {
   return names.map(function (name) {
     const key = tidy(name);
@@ -2168,12 +1692,7 @@ function namesIndex(names) {
   });
 }
 
-// How well one name answers what has been typed, from 0 to 1. A name that begins with
-// the typing is what a reader is most likely reaching for, and one that begins with it
-// once the ordinal is set aside is the same reach one ordinal away: "5 av" is on its way
-// to "5e Avenue". Then letters in common, which is what catches a hand that slipped. An
-// exact match on either key is a match that begins with the typing, so it is already
-// scored by the two tests above and needs none of its own.
+// How well one name answers the typing.
 function suggestionScore(key, item) {
   if (item.key === key) { return 1; }
   if (item.key.indexOf(key) === 0) { return 0.96; }
@@ -2182,14 +1701,7 @@ function suggestionScore(key, item) {
                   similarity(key, item.flat, SUGGEST_FLOOR));
 }
 
-// The names to show under the field for what has been typed so far: the street part of
-// it, since a house number says nothing about which street is meant, and the number put
-// back on the front of each name so that taking a suggestion asks the address the reader
-// was already typing rather than a street with no number on it.
-//
-// index is the names as loadNames() shapes them and fuse the search over them; a page
-// whose vendor file did not arrive has no fuse and is scanned whole instead. What comes
-// back is at most SUGGEST_SHOWN, best first.
+// The names to offer for the typing so far.
 function suggestionsFor(text, index, fuse) {
   const asked = splitAddress(text);
   const key = tidy(asked ? asked.street : text);
@@ -2209,16 +1721,12 @@ function suggestionsFor(text, index, fuse) {
   });
 }
 
-// The list for what is in the field, from whatever is loaded: nothing at all before the
-// names arrive, which is what keeps the field silent until it has something to say.
+// The list for what is in the field.
 function typedChoices(value) {
   return page.index ? suggestionsFor(value, page.index, page.fuse) : [];
 }
 
-// The list under the field, drawn from the picks: one line a street, the city's own
-// spelling with the number the reader typed in front of it, and nothing in it
-// focusable - the field keeps the focus and names the line the arrow keys are on, which
-// is how a listbox beside a text field is meant to work.
+// Draw the list under the field.
 function showSuggestions(value) {
   if (typeof document === 'undefined') { return; }
   const box = document.getElementById('lookup-picks');
@@ -2236,11 +1744,7 @@ function showSuggestions(value) {
   field.removeAttribute('aria-activedescendant');
 }
 
-// The list put away: after a choice, after Escape, and when the field loses the focus,
-// so a list never hangs under a field nobody is typing in. The timer that was waiting to
-// build the next list is taken with it, and offerToken moves on so that a list already
-// on its way - a names download started a moment ago - does not open the list again after
-// the reader has asked the question or left the field.
+// Put the list away.
 function closeSuggestions() {
   if (page.typing) { clearTimeout(page.typing); page.typing = null; }
   page.offerToken += 1;
@@ -2256,9 +1760,7 @@ function closeSuggestions() {
   }
 }
 
-// Which line the arrow keys are on, said on the line for the eye and on the field for
-// a screen reader: the field is the only thing with the focus, so the line it is on is
-// named by the field's own aria-activedescendant.
+// Which line the arrow keys are on.
 function markSuggestion(at) {
   const box = document.getElementById('lookup-picks');
   const field = document.getElementById('lookup-text');
@@ -2277,9 +1779,7 @@ function markSuggestion(at) {
   }
 }
 
-// A name taken: the field is filled with what the button stands for - the number the
-// reader typed and the city's spelling - and the address is asked, which is the whole
-// point of offering it.
+// A name taken: fill the field and ask.
 function takeSuggestion(pick) {
   document.getElementById('lookup-text').value = pick.value;
   closeSuggestions();
@@ -2287,19 +1787,12 @@ function takeSuggestion(pick) {
   lookupTyped(pick.value);
 }
 
-// The field's list, wired once. Every way into it ends in the same two things: the
-// names for what is in the field, and the list under it. The keys are the field's own,
-// because the field never gives up the focus: Down and Up walk the list, Enter takes
-// the line they are on, and Escape puts the list away and leaves the typing alone.
+// Wire the field's list.
 function wireSuggestions() {
   const field = document.getElementById('lookup-text');
   const box = document.getElementById('lookup-picks');
   if (!field || !box) { return; }
 
-  // The names are fetched the first time the field is used, not with the page: a
-  // reader who never types an address never downloads them, and one who does gets the
-  // list a moment later rather than a list that was paid for on arrival. A list asked
-  // for before the names were in answers only if nothing has put the list away since.
   function ask() {
     const token = page.offerToken;
     loadNames().then(function () {
@@ -2311,8 +1804,6 @@ function wireSuggestions() {
   }
   field.addEventListener('focus', ask);
 
-  // Typing waits for the hand to stop: a list built on every keystroke would search the
-  // names seven times for "sherbrooke" and show only the last of them.
   field.addEventListener('input', function () {
     if (page.typing) { clearTimeout(page.typing); }
     page.typing = setTimeout(function () { page.typing = null; ask(); },
@@ -2322,9 +1813,6 @@ function wireSuggestions() {
   field.addEventListener('keydown', function (event) {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (!page.picks.length) { return; }
-      // The list is a ring: Down from the last name is the first, and Up from the
-      // field with nothing chosen is the last, which is what makes the keys work the
-      // same way before and after a name has been chosen.
       event.preventDefault();
       const step = event.key === 'ArrowDown' ? 1 : -1;
       markSuggestion(page.at < 0
@@ -2333,8 +1821,6 @@ function wireSuggestions() {
       return;
     }
     if (event.key === 'Enter') {
-      // Enter on a name that has been arrowed to takes that name; Enter on the field
-      // alone is the form's own submit, and is left to the form.
       if (page.at >= 0 && page.picks[page.at]) {
         event.preventDefault();
         takeSuggestion(page.picks[page.at]);
@@ -2344,9 +1830,6 @@ function wireSuggestions() {
     if (event.key === 'Escape' || event.key === 'Tab') { closeSuggestions(); }
   });
 
-  // A press on a name is taken before the field loses the focus: preventDefault on
-  // mousedown keeps the focus where the reader's hand is, so the list is still there to
-  // be pressed, and a press on the list's own edge does nothing.
   box.addEventListener('mousedown', function (event) {
     event.preventDefault();
     const line = event.target.closest ? event.target.closest('li') : null;
@@ -2358,10 +1841,7 @@ function wireSuggestions() {
   field.addEventListener('blur', closeSuggestions);
 }
 
-// Whether a place is inside one of the 19 boroughs the page draws: the same
-// crossing count the build's own point_in_ring() makes, over the rings kept when
-// the map loaded. A click under the mask is outside them all, and a walk from
-// there would start on a street the page has greyed out.
+// Whether a point is inside one of the 19 boroughs.
 function inDrawn(lat, lng) {
   const rings = page.rings || [];
   if (!rings.length) { return true; }
@@ -2371,6 +1851,7 @@ function inDrawn(lat, lng) {
   return false;
 }
 
+// The crossing-count test for one ring.
 function inRing(lat, lng, ring) {
   let inside = false;
   for (let at = 0, before = ring.length - 1; at < ring.length;
@@ -2386,9 +1867,6 @@ function inRing(lat, lng, ring) {
   return inside;
 }
 
-// How the street was arrived at, in words a reader can act on: the passes and the
-// stranger's spelling are the file's own shorthand, and these are what they mean to
-// someone looking at the popup.
 const LOOKUP_NOTE = {
   'ordinal': 'the ordinal was read as the city writes it',
   're-ordered': 'the words were taken in another order to find this street',
@@ -2397,11 +1875,7 @@ const LOOKUP_NOTE = {
   're-spelt': 'the name was re-spelt by Photon'
 };
 
-// A line of text from the box. The street's name is looked up in the file; if
-// the file has no street by that name, Photon is asked how Montreal spells it
-// and the address is tried again in that spelling. Every refusal says what to
-// type next rather than only that something was wrong, because a reader who has
-// typed the wrong thing needs the right thing.
+// Answer a line of text from the box.
 function lookupTyped(text) {
   const typed = String(text === undefined || text === null ? '' : text).trim();
   if (!typed) {
@@ -2416,21 +1890,15 @@ function lookupTyped(text) {
     }
     const split = splitAddress(typed);
     if (!split) { return showPlaced(graph, placed, typed, false); }
-    // Said before the wait rather than after it: a reader who is about to be
-    // refused deserves to know that something is being tried first.
-    sayLookup('No street by that name in the street file. Asking Photon how ' +
-      'Montreal spells it, rather than refusing straight away.');
+    sayLookup('No street by that name in the file: checking Photon for the ' +
+      'Montreal spelling.');
     return reSpell(graph, split).then(function (again) {
       showPlaced(graph, again || placed, typed, true);
     });
   }).catch(reportFailure);
 }
 
-// What one placed address means for the page: the five walks, or the sentence
-// that says why there are none. typed is the text the reader wrote, which the
-// numberless refusal needs in order to tell a number with no street from a
-// street with no number; asked says whether Photon was consulted, so that a
-// refusal can admit it rather than claiming the last word.
+// What one placed address means for the page.
 function showPlaced(graph, placed, typed, asked) {
   if (placed.kind === 'no-number') {
     return sayLookup(/^\s*\d/.test(typed)
@@ -2440,10 +1908,6 @@ function showPlaced(graph, placed, typed, asked) {
         'Sherbrooke Est.');
   }
   if (placed.kind === 'no-street') {
-    // The nearest names are offered as buttons rather than only printed: a reader who
-    // mistyped a street takes the city's spelling from the refusal with one press, and
-    // the street that holds their number is offered first, so the correction answers
-    // the address they were asking about and not only the name they got wrong.
     const offers = suggestStreets(graph, placed.asked ? placed.asked.street : typed,
       placed.asked ? placed.asked.number : null, 3, OFFER_FLOOR).map(function (each) {
       return {
@@ -2455,8 +1919,8 @@ function showPlaced(graph, placed, typed, asked) {
     const near = (placed.nearest || []).map(function (each) {
       return each.name;
     });
-    return sayLookup('No street by that name in the street file' +
-      (asked ? ', and Photon spells nothing in Montreal that fits it' : '') + '.' +
+    return sayLookup('No street by that name in the file' +
+      (asked ? ', and Photon found no Montreal spelling for it' : '') + '.' +
       (offers.length ? ' Did you mean one of these?'
         : near.length ? ' The nearest names are ' + listOf(near) + '.' : ''),
       offers);
@@ -2465,15 +1929,12 @@ function showPlaced(graph, placed, typed, asked) {
     return sayLookup(placed.name + ' has no number ' + placed.asked.number +
       ' in the street file, so there is nothing to stand on.');
   }
+  readCounts();
   drawLookup(placed.point, lookupAt(graph, placed.point),
              placed.asked.number + ' ' + placed.name, placed.how);
 }
 
-// A click on the map: the same answer, asked from a place instead of a name. It is only
-// ever reached from a click the map was armed for - clickMeans() decides that and puts
-// the arm down before calling here - so nothing below looks at the arm. Somewhere
-// outside the 19 boroughs is refused by name, since the grey mask is a shape rather than
-// a lock and Leaflet passes its clicks on to the map.
+// Answer a click on the map.
 function lookupPoint(lat, lng) {
   if (!inDrawn(lat, lng)) {
     return sayLookup('That spot is outside the 19 boroughs this map covers, so ' +
@@ -2481,6 +1942,7 @@ function lookupPoint(lat, lng) {
   }
   waitForGraph();
   loadGraph().then(function (graph) {
+    readCounts();
     const found = lookupAt(graph, [lng, lat]);
     if (found.kind === 'no-street') {
       return sayLookup('No street within ' + SNAP_METRES + ' m of that spot, so ' +
@@ -2490,40 +1952,25 @@ function lookupPoint(lat, lng) {
   }).catch(reportFailure);
 }
 
-// The first question waits for the graph, which is the one thing on this page
-// that is fetched when it is needed: saying so is better than a box that looks
-// broken for the length of a download.
+// Say the street map is on its way.
 function waitForGraph() {
   if (!page.graph) {
-    sayLookup('Loading the street network, the one file this page fetches when ' +
-      'it is needed. It is about 13 MB, and a second question uses it without ' +
-      'downloading it again.');
+    sayLookup('Loading the street map, about 13 MB. The next search reuses it.');
   }
 }
 
-// What the box under the field says. A new question clears the last answer off
-// the map rather than leaving five lines pointing at an address that is no
-// longer the one being asked about.
-//
-// offers, when given, are the streets the refusal can offer as buttons: the name in
-// the city's own spelling, and what taking it would ask. The text each button stands
-// for is kept in page.offers rather than written into the markup, so a name is never
-// parsed back out of an attribute it was escaped into.
+// Write the line under the field, clearing the last answer.
 function sayLookup(message, offers) {
   if (page.lookupGroup) { page.lookupGroup.clearLayers(); }
   page.answered = false;
+  page.last = null;
   page.offers = offers && offers.length ? offers : null;
   document.getElementById('lookup-body').innerHTML =
     '<p class="said">' + escapeHtml(message) + '</p>' + offerList(offers);
-  // No answer is on the map now, so the address panel stands down: the walk map takes
-  // the rail back if the filters are asked, and neither claims the map if they are not.
   showMode();
 }
 
-// The buttons a refusal offers, as one list: the street's name, and a note when that
-// street does not hold the number that was asked about - a button that answers with a
-// worse refusal is worse than no button, so the note is part of the name a reader and
-// a screen reader both get.
+// The buttons a refusal offers.
 function offerList(offers) {
   if (!offers || !offers.length) { return ''; }
   return '<ul class="picks">' + offers.map(function (offer, at) {
@@ -2534,39 +1981,26 @@ function offerList(offers) {
   }).join('') + '</ul>';
 }
 
+// The street map could not load.
 function reportFailure(error) {
   sayLookup('The street network could not be loaded, so no address can be ' +
     'walked from. Open the console (F12) for details.');
   console.error(error);
 }
 
-// A list as prose names it: "a, b and c".
+// A list as prose: a, b and c.
 function listOf(words) {
   return words.join(', ').replace(/, ([^,]*)$/, ' and $1');
 }
 
-// The answer, drawn and listed: the reader's own point, a line from it to each of the
-// three parks and two stations, and the same five named under the field in two lists -
-// the parks, then the stations - each shortest first.
-//
-// A line is the corners the search went through, with the reader's own point in front of
-// them - that point lies on the link the search started from, so the first segment is
-// the stretch of that link already walked - and the last few metres from the pavement to
-// the park's edge or the station, the stub the build measured and the search counted as
-// covered.
+// Draw and list the answer: the point, the lines, the walks.
 function drawLookup(point, found, label, how) {
-  // A phone's column is where the answer is written, so it is opened before the
-  // map is fitted to the answer: the fit is measured against the map as it will
-  // be, not as it was while the column was folded away.
   showPanel();
-  // An answer and a filter are not drawn together: an answer takes the map from
-  // the filters, and says so under its five walks when it had to. See clearAnswer.
+  setScope('here');
   const cleared = resetFilters();
   page.lookupGroup.clearLayers();
   const at = [point[1], point[0]];
 
-  // The halo of the reader's own point, under everything: the five lines all
-  // leave from here, and the point has to be findable under them.
   page.lookupGroup.addLayer(L.circleMarker(at, LOOKUP_HALO));
 
   const walks = found.walks.slice().sort(function (one, other) {
@@ -2579,9 +2013,16 @@ function drawLookup(point, found, label, how) {
     }));
     const end = destinationPoint(walk);
     if (end) { line.push(end); }
-    page.lookupGroup.addLayer(L.polyline(line, LOOKUP_STYLE[walk.family]));
 
     const name = destinationName(walk.family, walk.destination);
+    page.lookupGroup.addLayer(L.polyline(line, LOOKUP_CASING));
+    const route = L.polyline(line, LOOKUP_STYLE[walk.family]);
+    route.bindPopup('<strong>' + escapeHtml(name) + '</strong><br>' +
+      escapeHtml(formatWalk(walk.seconds)) + ' on foot, ' + formatMetres(walk.metres) +
+      '<br><span class="dim">' +
+      (walk.family === 'metro' ? 'Metro' : 'Green space') + '</span>');
+    page.lookupGroup.addLayer(route);
+
     if (end) {
       const mark = L.circleMarker(end, walk.family === 'metro' ? METRO_STYLE['1']
         : { radius: 5, color: '#1B5E20', weight: 2, fillColor: '#66BB6A',
@@ -2589,10 +2030,6 @@ function drawLookup(point, found, label, how) {
       mark.bindPopup('<strong>' + escapeHtml(name) + '</strong><br>' +
         escapeHtml(formatWalk(walk.seconds)) + ' on foot, ' +
         formatMetres(walk.metres));
-      // The name goes on the map as well as in the list under the box: a reader
-      // who asked what is near them should not have to open five popups to learn
-      // which dot is which park. It is the arrival dot that wears it, because that
-      // is the point on the park's edge the walk really reaches.
       mark.bindTooltip(name, { permanent: true, direction: 'right',
                                className: 'walk-tag' });
       page.lookupGroup.addLayer(mark);
@@ -2602,15 +2039,6 @@ function drawLookup(point, found, label, how) {
     }
   });
 
-  // The core of the reader's own point, over the lines it starts: five lines
-  // leaving one point would otherwise cover the dot they leave from. It says "you
-  // are here" in words, because a shape alone has to be interpreted and a label
-  // does not.
-  //
-  // A card is only put on it when there is something on it the panel cannot say:
-  // an address, and the spelling the lookup had to correct to reach it. A point
-  // picked off the map has nothing to add to its own heading under the field, so a
-  // click on it opens nothing rather than repeating "The point you picked".
   const here = L.circleMarker(at, LOOKUP_START);
   const note = LOOKUP_NOTE[how];
   if (how) {
@@ -2621,11 +2049,6 @@ function drawLookup(point, found, label, how) {
                                      className: 'here-tag' });
   page.lookupGroup.addLayer(here);
 
-  // The map is taken to the answer: the address and the five places it leads to,
-  // fitted with a margin. A lookup typed while the map was somewhere else, and a
-  // click at the rim of the view, both end with the whole of what was asked
-  // visible at once. The zoom stops at LOOKUP_ZOOM, so an answer whose five walks
-  // all end within a hundred metres is the neighbourhood, not the rooftop.
   const ends = walks.map(function (walk) {
     const end = walk.line[walk.line.length - 1] || point;
     return [end[1], end[0]];
@@ -2638,27 +2061,23 @@ function drawLookup(point, found, label, how) {
 
   page.answered = true;
   page.cleared = false;
+  page.last = { point: point, label: label, how: how };
   document.getElementById('lookup-body').innerHTML = [
     '<p class="asked">' + escapeHtml(label) + '</p>',
     walkList(walks),
     shortNote(walks),
-    cleared ? '<p class="short">The filters were set back to n/a: an answer and ' +
-      'a filter are not shown together.</p>' : ''
+    cleared ? '<p class="short">The filters were set back to n/a, so they ' +
+      'would not be shown with the answer.</p>' : ''
   ].join('');
-  // The address panel takes the rail: the map under it is its five walks and nothing
-  // else, since resetFilters() above has just put the menus back to n/a.
   showMode();
 }
 
-// The park a walk ends in, drawn as the city drew it and lifted out of the filters: the
-// parks layer answers to `park-minutes`, so a menu left on n/a takes the whole of it off
-// the map and a line ending "in Parc La Fontaine" would end on a green dot with nothing
-// green under it. The outline keeps the park's own popup, so clicking it opens the card
-// the park would have shown, and a park the city drew as several polygons is one feature
-// and one layer: every piece answers to the same card.
+// Draw the park a walk ends in.
 function addParkOutline(number) {
   const feature = page.parks && page.parks.features[number];
   if (!feature) { return; }
+  page.lookupGroup.addLayer(L.geoJSON(feature, { style: LOOKUP_PARK_HALO,
+                                                 interactive: false }));
   const outline = L.geoJSON(feature, { style: LOOKUP_PARK });
   outline.eachLayer(function (piece) {
     piece.bindPopup(function () { return parkPopup(feature.properties); });
@@ -2666,10 +2085,7 @@ function addParkOutline(number) {
   page.lookupGroup.addLayer(outline);
 }
 
-// Where a walk ends on the map: the station's own point for a station, and for a
-// park the point of its outline nearest the gateway the walk arrived at, which
-// is the park's edge as the city drew it. The line runs from the pavement to
-// that point, so the last few metres of the walk are drawn rather than assumed.
+// Where a walk ends on the map.
 function destinationPoint(walk) {
   const last = walk.line[walk.line.length - 1];
   if (!last) { return null; }
@@ -2682,10 +2098,7 @@ function destinationPoint(walk) {
   return nearestOnOutline(feature.geometry, last);
 }
 
-// The nearest point of a park's outline to a corner of the network, in the order
-// the map draws them. Every ring of every piece is searched: a park the city drew
-// as several polygons is still one park, and its nearest edge may be on any of
-// them. A park with no outline at all leaves the line ending at the corner.
+// The nearest point of a park's outline.
 function nearestOnOutline(geometry, corner) {
   const polygons = geometry.type === 'Polygon' ? [geometry.coordinates]
     : geometry.type === 'MultiPolygon' ? geometry.coordinates : [];
@@ -2704,15 +2117,8 @@ function nearestOnOutline(geometry, corner) {
   return best ? best.point : [corner[1], corner[0]];
 }
 
-// The five walks as two named lists rather than one numbered one: the parks under
-// their own heading, then the stations under theirs, each shortest first. A reader
-// asked what is near them, not for a ranking of five, and a park is not competing with
-// a station for the first place. Each line is the walk's time in bold, then the place,
-// then the metres the time is made of set back in the grey - a distance is a detail of
-// a walk, not the walk. The count in a heading is the count the search came back with,
-// so a heading never promises a park no walk could reach.
+// The walks, as two named lists.
 function walkList(walks) {
-  // Each group: the family in the file, and how one and several of them are said.
   const groups = [['park', 'park', 'parks'], ['metro', 'metro', 'metros']];
   return groups.map(function (group) {
     const held = walks.filter(function (walk) {
@@ -2722,33 +2128,37 @@ function walkList(walks) {
     });
     if (!held.length) { return ''; }
     const items = held.map(function (walk) {
+      const size = walk.family === 'park' ? parkSize(walk.destination) : '';
       return '<li><b>' + escapeHtml(formatWalk(walk.seconds)) + '</b> &ndash; ' +
         escapeHtml(destinationName(walk.family, walk.destination)) +
         ' <span class="far">' + escapeHtml(formatMetres(walk.metres)) +
-        '</span></li>';
+        '</span>' + (size ? ' <span class="size">' + escapeHtml(size) + '</span>' : '') +
+        '</li>';
     });
-    // role="list" because the browsers set list-style off for a list drawn without
-    // markers, and a reader of the page aloud should still hear three items under a
-    // heading rather than three loose sentences.
     return '<p class="group">Closest ' + held.length + ' ' +
       (held.length === 1 ? group[1] : group[2]) + ':</p>' +
       '<ul role="list">' + items.join('') + '</ul>';
   }).join('');
 }
 
-// The one thing a list of fewer than five cannot say by itself: which of the two
-// kinds came up short. A park no street comes near, or a station whose every
-// entrance is off the island's network, is a destination no walk can reach, and
-// saying so is better than a list that quietly holds two parks.
+// A park's published size.
+function parkSize(number) {
+  const feature = page.parks && page.parks.features[number];
+  return feature && feature.properties.popup_size
+    ? feature.properties.popup_size : '';
+}
+
+// Say when a list came up short.
 function shortNote(walks) {
   const held = { park: 0, metro: 0 };
   walks.forEach(function (walk) { held[walk.family] += 1; });
+  const asked = countsNow();
   const missing = [];
-  if (held.park < DESTINATION_PARKS) {
-    missing.push(missingWord(DESTINATION_PARKS - held.park, 'green space'));
+  if (held.park < asked.park) {
+    missing.push(missingWord(asked.park - held.park, 'green space'));
   }
-  if (held.metro < DESTINATION_STATIONS) {
-    missing.push(missingWord(DESTINATION_STATIONS - held.metro, 'station'));
+  if (held.metro < asked.metro) {
+    missing.push(missingWord(asked.metro - held.metro, 'station'));
   }
   return missing.length
     ? '<p class="short">No walk could reach ' + escapeHtml(listOf(missing)) +
@@ -2759,18 +2169,160 @@ function missingWord(count, thing) {
   return count + ' more ' + thing + (count === 1 ? '' : 's');
 }
 
-// --- Running this file without a browser ----------------------------------
-//
-// `node site/app.js` reads the data files off the disk and checks them without a map:
-// the numbering, one walk per layer per corner, the build's own counts, lookOf() on all
-// 22 layers, and the five menus against the labels in the markup. Every check prints a
-// line, and a failure sets a non-zero exit code, so a script can run this file as a test.
+// --- Saved views ----------------------------------------------------------
+const VIEW_FILTERS = Object.keys(FILTER_NONE);
 
+// What the page is showing, as a view.
+function captureView() {
+  const filters = {};
+  VIEW_FILTERS.forEach(function (id) { filters[id] = menuValue(id, FILTER_NONE[id]); });
+  const known = countsNow();
+  return {
+    scope: page.scope,
+    counts: { park: countAsked('park-count', known.park),
+              metro: countAsked('metro-count', known.metro) },
+    filters: filters,
+    at: page.last ? { lng: page.last.point[0], lat: page.last.point[1],
+                      label: page.last.label, how: page.last.how } : null,
+    camera: cameraNow()
+  };
+}
+
+// One menu's value, or its default.
+function menuValue(id, fallback) {
+  if (typeof document === 'undefined') { return fallback; }
+  const menu = document.getElementById(id);
+  return menu && typeof menu.value === 'string' && menu.value
+    ? menu.value : fallback;
+}
+
+// Where the map is looking.
+function cameraNow() {
+  if (!map || typeof map.getCenter !== 'function') { return null; }
+  const middle = map.getCenter();
+  return { lat: middle.lat, lng: middle.lng, zoom: map.getZoom() };
+}
+
+const VIEW_KIND = { any: 'a green space', city: 'a city park',
+                    borough: 'a borough park', other: 'another green space' };
+const VIEW_BAND = { any: '', '0to1': ' under 1 ha', '1to5': ' of 1 to 5 ha',
+                    '5to10': ' of 5 to 10 ha', '10up': ' of 10 ha or more' };
+
+// What to call a view.
+function viewName(view) {
+  if (!view || typeof view !== 'object') { return 'A view'; }
+  if (view.at && view.at.label) { return String(view.at.label); }
+  const filters = view.filters || {};
+  const park = filters['park-minutes'];
+  const metro = filters['metro-minutes'];
+  const parkAsked = !!park && park !== 'none';
+  const metroAsked = !!metro && metro !== 'none';
+  if (parkAsked && metroAsked) {
+    return park + ' min to green space, ' + metro + ' min to metro';
+  }
+  if (parkAsked) {
+    return 'Within ' + park + ' min of ' +
+      (VIEW_KIND[filters['park-kind']] || VIEW_KIND.any) +
+      (VIEW_BAND[filters['park-band']] || '');
+  }
+  if (metroAsked) {
+    return 'Within ' + metro + ' min of ' +
+      (filters['metro-kind'] === 'stepfree' ? 'a step-free metro entrance'
+        : 'a metro entrance');
+  }
+  return view.scope === 'city' ? 'The whole city, nothing asked' : 'Nothing asked';
+}
+
+// Put the page back into a view.
+function applyView(view) {
+  if (!view || typeof view !== 'object') { return 'nothing'; }
+  setScope(view.scope);
+  if (typeof document === 'undefined') { return view.at ? 'loading' : 'empty'; }
+  const filters = view.filters || {};
+  VIEW_FILTERS.forEach(function (id) { setMenuValue(id, filters[id]); });
+  const counts = view.counts || {};
+  setMenuValue('park-count', counts.park);
+  setMenuValue('metro-count', counts.metro);
+  readCounts();
+  const at = view.at;
+  if (at && typeof at.lng === 'number' && typeof at.lat === 'number') {
+    setField(at.label);
+    if (!map) { return 'loading'; }
+    showPanel();
+    setScope('here');
+    return askSaved(at).then(function (said) {
+      putCamera(view.camera);
+      return said;
+    });
+  }
+  let asked = {};
+  try { asked = askFilters(); } catch (error) { asked = {}; }
+  if (map) { afterChange(); }
+  else { walk.asked = asked; }
+  putCamera(view.camera);
+  return Object.keys(asked).length ? 'filtered' : 'empty';
+}
+
+// The saved point, asked again.
+function askSaved(at) {
+  const point = [at.lng, at.lat];
+  waitForGraph();
+  return loadGraph().then(function (graph) {
+    const found = lookupAt(graph, point);
+    if (found.kind !== 'found') {
+      sayLookup('No street within ' + SNAP_METRES + ' m of that saved point any ' +
+        'more, so there is nowhere to start walking from.');
+      return 'no-street';
+    }
+    drawLookup(point, found, at.label, at.how);
+    return 'answered';
+  }).catch(function (error) {
+    reportFailure(error);
+    return 'failed';
+  });
+}
+
+// One menu, to one of its own choices.
+function setMenuValue(id, value) {
+  if (value === undefined || value === null) { return false; }
+  const menu = document.getElementById(id);
+  if (!menu) { return false; }
+  const wanted = String(value);
+  if (menu.options) {
+    const known = Array.prototype.map.call(menu.options, function (option) {
+      return option.value;
+    });
+    if (known.indexOf(wanted) < 0) { return false; }
+  }
+  menu.value = wanted;
+  return true;
+}
+
+// Write the address field.
+function setField(text) {
+  const field = document.getElementById('lookup-text');
+  if (field && typeof text === 'string') { field.value = text; }
+}
+
+// The map, back to where the view was looking.
+function putCamera(camera) {
+  if (!camera || !map || typeof map.setView !== 'function') { return false; }
+  const lat = Number(camera.lat);
+  const lng = Number(camera.lng);
+  if (!isFinite(lat) || !isFinite(lng)) { return false; }
+  const zoom = Number(camera.zoom);
+  map.setView([lat, lng], isFinite(zoom) ? zoom : map.getZoom());
+  return true;
+}
+
+// --- Running this file without a browser ----------------------------------
+// The checks run by `node site/app.js`.
 async function checkWithoutBrowser() {
   const fs = require('fs');
   const path = require('path');
   let checked = 0;
   let failures = 0;
+// One check, printed, and a failure counted.
   function check(what, ok, detail) {
     checked += 1;
     if (!ok) { failures += 1; }
@@ -2778,8 +2330,6 @@ async function checkWithoutBrowser() {
       + (ok || !detail ? '' : '   (' + detail + ')'));
   }
 
-  // Read the file the way the page reads it, through readWalkData(), so the
-  // checks below test the page's own reading rather than a second one.
   const dots = JSON.parse(fs.readFileSync(
     path.join(__dirname, 'data', 'intersections.geojson'), 'utf8'));
   readWalkData(dots);
@@ -2788,8 +2338,6 @@ async function checkWithoutBrowser() {
   const total = features.length;
   const ids = walk.corners;
 
-  // A corner's walk sits at the place its question has in walk_layers, so the
-  // whole column has to stay in step with that list.
   check('every corner is numbered by its place in the file',
     features.length > 0 && features.every(function (feature, at) {
       return feature.properties.id === at;
@@ -2813,10 +2361,6 @@ async function checkWithoutBrowser() {
     dots.tick_minutes.length + ' times, ' + dots.kinds.length + ' kinds, ' +
     dots.bands.length + ' bands, ' + dots.metro_kinds.length + ' metro kinds');
 
-  // A destination past the end of the parks or metro file would name nothing,
-  // so every walk's destination is checked against the file it names, and every
-  // pair must be two whole numbers: the four statements are the largest the
-  // file holds, and a destination must be a feature's own number.
   const opened = { park: 'city_parks.geojson', metro: 'metro_stops.geojson' };
   const lengths = {};
   Object.keys(opened).forEach(function (family) {
@@ -2846,8 +2390,6 @@ async function checkWithoutBrowser() {
     stray.length === 0, stray.length ? stray.slice(0, 3).join(', ')
       : lengths.park + ' green spaces and ' + lengths.metro + ' metro points');
 
-  // The corners the page may colour run south to north and name a borough the
-  // page draws, not one of the linked cities.
   check('the corners the page may colour are numbered in order',
     ids.length > 0 && ids.every(function (number, at) {
       return number > (at ? ids[at - 1] : -1);
@@ -2865,8 +2407,6 @@ async function checkWithoutBrowser() {
     }),
     dots.coverage.focus + ' corners flagged, ' + ids.length + ' numbered');
 
-  // The borough names and the file's counts must agree corner by corner, or a
-  // popup names a borough the corner is not in.
   const held = {};
   ids.forEach(function (number) {
     const where = features[number].properties.borough;
@@ -2883,8 +2423,6 @@ async function checkWithoutBrowser() {
       return entry.name + ' ' + (held[entry.name] || 0) + '/' + entry.corners;
     }).slice(0, 3).join(', '));
 
-  // The drawn names and the linked cities are two lists with nothing in common,
-  // and their corners are the whole map, so the arithmetic must close.
   const linked = new Set(features.filter(function (feature) {
     return !feature.properties.drawn;
   }).map(function (feature) {
@@ -2901,18 +2439,10 @@ async function checkWithoutBrowser() {
     linked.size + ' linked cities, ' + dots.coverage.outside +
     ' are in none of the 34 outlines');
 
-  // A sample of corners, at every time: a corner is drawn exactly when its walk
-  // is inside the time asked. The fixed stride makes a failure repeatable.
   const sample = ids.filter(function (number, at) { return at % 97 === 0; });
 
-  // Each layer's counts, worked out again through walkedOf() and compared with
-  // the counts the build wrote, then read back through lookOf() on the sample:
-  // a statement where a walk belongs, or a corner drawn when it should not be,
-  // shows up here.
   for (let at = 0; at < layers.length; at += 1) {
     const layer = layers[at];
-    // The question set up as afterChange() sets it up, so walkedOf() is the
-    // page's own look-up here, not a second way of reading the file.
     const ask = { family: layer.family, layer: layer,
                   minutes: dots.tick_minutes[0] };
     walk.asked = {};
@@ -2957,8 +2487,6 @@ async function checkWithoutBrowser() {
     });
   }
 
-  // A step-free entrance is an entrance, so no corner can be quicker to one
-  // than to any entrance.
   const stepFree = walk.places.metro_stepfree;
   const anyEntrance = walk.places.metro_any;
   let disagreeing = 0;
@@ -2969,8 +2497,6 @@ async function checkWithoutBrowser() {
   check('no corner is quicker to a step-free entrance than to any entrance',
     disagreeing === 0, disagreeing + ' corners are');
 
-  // Five shades per question make 25 mixed ones; each of the 35 must be a
-  // colour of its own, or two answers would look the same.
   const mixes = [];
   for (let across = 0; across < WALK_SHADES; across += 1) {
     for (let down = 0; down < WALK_SHADES; down += 1) {
@@ -2992,9 +2518,6 @@ async function checkWithoutBrowser() {
       return used.indexOf(colour) < 0;
     }), plain.concat(mixes).join(' ') + ' against ' + used.join(' '));
 
-  // The bands a filter's minutes are split into cover every walk inside the
-  // time that was asked for and nothing beyond it, and there are five of them,
-  // which is what the legend's arithmetic rests on.
   const bands = dots.tick_minutes.map(function (minute) {
     const labels = shadeLabels(minute);
     const good = labels.length === WALK_SHADES
@@ -3007,13 +2530,7 @@ async function checkWithoutBrowser() {
     bands.join(', ').indexOf('BAD') < 0, bands.join(', ') + ': ' +
     shadeLabels(dots.tick_minutes[0]).join(', '));
 
-  // --- The address: the graph, the street names, and the walks --------------
-  //
-  // These come last because they are the slow ones: the graph is 13 MB and one walk
-  // visits a quarter of a million corners. It is read the way the page reads it,
-  // through prepareGraph() and addressPoint(), so what is checked is this file's own
-  // lookup rather than a second one written to agree with it.
-
+// --- The address: the graph, the street names, and the walks --------------
   const graph = prepareGraph(JSON.parse(fs.readFileSync(
     path.join(__dirname, 'data', 'walk_graph.json'), 'utf8')));
   const places = {
@@ -3023,8 +2540,6 @@ async function checkWithoutBrowser() {
       path.join(__dirname, 'data', 'metro_stops.geojson'), 'utf8')).features
   };
 
-  // A destination's name, read from the file the page has in front of it rather
-  // than copied out of the graph.
   function nameOf(family, number) {
     const feature = places[family][number];
     if (!feature) { return 'a place the file no longer holds'; }
@@ -3032,10 +2547,6 @@ async function checkWithoutBrowser() {
                               : feature.properties.popup_title;
   }
 
-  // The graph the page walks has to be the one the build measured, and the one
-  // whose walking speed the page's own filter arithmetic already uses: a second
-  // speed here would make one address's walk a different number of minutes from
-  // the same walk read off a dot.
   check('the graph the page walks is the one the build wrote, whole',
     graph.meta.corners === graph.nodes.length
     && graph.meta.links === graph.links.length
@@ -3048,9 +2559,6 @@ async function checkWithoutBrowser() {
     graph.names.length + ' street names at ' + graph.meta.walk_speed_mps +
     ' m/s');
 
-  // A street the file names has to be findable by the name it gives it. The
-  // stride keeps the check quick and repeatable: a name that cannot be looked
-  // up is a street no reader can reach at all.
   const unfound = [];
   graph.groups.forEach(function (group, at) {
     if (at % 149 !== 0) { return; }
@@ -3061,10 +2569,6 @@ async function checkWithoutBrowser() {
   check('every street the file names is found again by its own name',
     unfound.length === 0, unfound.slice(0, 3).join(', '));
 
-  // Twenty addresses, spread over the island, each with the answer it should
-  // get. Four of them are refusals a reader really produces: a street of
-  // another city, a number this street does not have, and a line that names a
-  // street but no number on it.
   const probes = [
     { text: '4250 Rue Sherbrooke Est', kind: 'found' },
     { text: '4252 Rue Sherbrooke', kind: 'found' },
@@ -3104,14 +2608,6 @@ async function checkWithoutBrowser() {
       broken.push(probe.text + ' could not be walked from at all');
       return;
     }
-    // The number is placed on a troncon whose two ends are corners of the network, so
-    // the point stands on the network already and the snap has nothing to do: a snap of
-    // any size means the placement and the network have drifted apart, and every walk
-    // from it would start somewhere else. The number is placed on the straight line
-    // between the troncon's two ends while the street itself may bend between them, so
-    // the point can stand a few metres off the pavement - four metres on the worst
-    // address tried, which is a bend and not a mistake. Anywhere needing more than
-    // fifteen metres of snap is a placement on the wrong block.
     if (!(found.snap.metres <= 15)) {
       broken.push(probe.text + ' stands ' + found.snap.metres.toFixed(1) +
                   ' m off the street it was placed on');
@@ -3127,9 +2623,6 @@ async function checkWithoutBrowser() {
                     nameOf(walk.family, walk.destination));
       }
     });
-    // Nearest first, family by family: the list is read as "the closest
-    // three", so a shorter walk listed after a longer one would be a search
-    // that stopped early rather than one that finished.
     ['park', 'metro'].forEach(function (family) {
       for (let at = 1; at < families[family].length; at += 1) {
         if (families[family][at] < families[family][at - 1]) {
@@ -3153,8 +2646,6 @@ async function checkWithoutBrowser() {
   check('every address that resolves walks to three green spaces and two stations',
     broken.length === 0, broken.slice(0, 3).join('; '));
 
-  // A name with a letter missing finds the street it meant, and says that it
-  // guessed: the reader can see the spelling the city uses.
   const typed = addressPoint(graph, '4250 Rue Sherbrooke Est');
   const slipped = addressPoint(graph, '4250 rue Sherbrook est');
   check('a name with a letter missing finds the street it meant, and says so',
@@ -3163,9 +2654,6 @@ async function checkWithoutBrowser() {
     slipped.kind === 'found' ? slipped.name + ', by ' + slipped.how
                              : slipped.kind);
 
-  // The same avenue, written every way a reader writes an ordinal on this island. The
-  // house number was never the question: the file has 5555 on two sides of 5e Avenue, and
-  // every one of these spellings has to reach that street and that point.
   const spellings = ['5555 5e Avenue', '5555 5 Avenue', '5555 5th Avenue',
                      '5555 5th Ave', '5555 5eme Avenue', '5555 5ième Avenue',
                      '5555 5 e avenue', '5555 5E AVENUE'];
@@ -3189,11 +2677,6 @@ async function checkWithoutBrowser() {
     }), missed.length ? 'one spelling was refused'
       : 'the first at ' + JSON.stringify(spots[0]));
 
-  // The pass that sets an ordinal aside, and the one that takes the words in another
-  // order, are only safe while each is one-to-one over the file: two streets answering to
-  // "5 avenue" would make the pass a guess, and a guess that silently picks one of two
-  // real streets is worse than a refusal. The build writes names that keep this true, and
-  // this counts it over every one of them.
   const flatTaken = {};
   const orderTaken = {};
   const clashes = [];
@@ -3212,9 +2695,6 @@ async function checkWithoutBrowser() {
     clashes.length ? clashes.slice(0, 3).join('; ')
       : graph.groups.length + ' streets, no two alike');
 
-  // An ordinal is folded and a saint is not: the fold reads "5th" as a fifth, and must not
-  // read "1435 St-Denis" as a thousand four hundred and thirty-fifth, nor turn "5 St-Denis"
-  // - house five on that street - into an ordinal street.
   const tidied = {
     fifth: tidy('5th Avenue'), first: tidy('1st Avenue'),
     accented: tidy('5ème Avenue'), split: tidy('5 e avenue'),
@@ -3230,9 +2710,6 @@ async function checkWithoutBrowser() {
     && tidied.plain === '1435 rue saint denis',
     JSON.stringify(tidied));
 
-  // The two passes that are not the name as written, each saying which pass answered so
-  // that the popup can tell a reader what it did - and neither of them taking the other
-  // street: "5e Avenue" is the fifth, and "Avenue Fifth" is Fifth Avenue.
   const withoutOrdinal = findStreet(graph, '5 Avenue');
   const inOrder = findStreet(graph, 'Fifth Avenue');
   const fifth = graph.groupAt['5e avenue'];
@@ -3248,9 +2725,6 @@ async function checkWithoutBrowser() {
     '5 Avenue by ' + (withoutOrdinal.how || 'nothing') +
       ', Fifth Avenue by ' + (inOrder.how || 'nothing'));
 
-  // What a refusal offers and what the field lists: the fifth avenue comes first, and it
-  // is marked as holding the number asked about, which is the fact a reader needs before
-  // pressing a button that will ask again.
   const offered = suggestStreets(graph, '5 Avenue', 5555, 3);
   const idle = suggestStreets(graph, '5 Avenue', 99999, 3);
   check('a name offered for 5 Avenue is the fifth avenue, and it says the number is on it',
@@ -3262,9 +2736,6 @@ async function checkWithoutBrowser() {
     idle.length > 0 && idle[0].holds === false,
     idle.map(function (each) { return each.name; }).join(', '));
 
-  // A street of another city is refused without a menu of Montreal streets that merely
-  // look like it: a button is a claim that this is the name the reader meant, and a name
-  // that only shares letters is a worse answer than the refusal it would replace.
   const laval = addressPoint(graph, '1000 Boulevard Curé-Labelle');
   const lavalOffers = suggestStreets(graph, laval.asked.street, laval.asked.number,
                                      3, OFFER_FLOOR);
@@ -3273,8 +2744,6 @@ async function checkWithoutBrowser() {
     lavalOffers.map(function (each) { return each.name; }).join(', ') ||
       'nothing offered');
 
-  // The names the field offers are the graph's own, in its order: two files written by one
-  // run, so a name offered under the field is a name the lookup can find.
   const namesOnDisk = JSON.parse(fs.readFileSync(
     path.join(__dirname, 'data', 'street_names.json'), 'utf8'));
   check('the names the field suggests are the graph\'s names, in its order',
@@ -3282,9 +2751,6 @@ async function checkWithoutBrowser() {
     && namesOnDisk.every(function (name, at) { return name === graph.names[at]; }),
     namesOnDisk.length + ' names against ' + graph.names.length);
 
-  // The field's list, both ways it can be built: the search over the names, and - on a
-  // page whose vendor file did not arrive - the names themselves. Both have to reach the
-  // fifth from the English spelling, or the list is only decoration.
   const FuseSearch = require(path.join(__dirname, 'vendor', 'fuse.min.js'));
   const nameRows = namesIndex(namesOnDisk);
   const searched = suggestionsFor('5555 5th', nameRows,
@@ -3297,9 +2763,6 @@ async function checkWithoutBrowser() {
     searched.length ? searched[0].value + ', ' + searched.length + ' offered'
       : 'nothing offered for 5555 5th');
 
-  // A click is answered from wherever it lands on the network, and a point
-  // nowhere near a street is refused rather than snapped to the nearest one
-  // however far off that is.
   const walked = probes.filter(function (probe) { return probe.found; });
   check('a point forty metres beside an address still stands on a street',
     walked.length > 0 && lookupAt(graph, [walked[0].placed.point[0] +
@@ -3316,9 +2779,44 @@ async function checkWithoutBrowser() {
   check('a point two kilometres from every street is refused, not snapped',
     nowhere.kind === 'no-street', nowhere.kind);
 
-  // A walk is said the way a reader would say it: whole metres while it is still
-  // metres, then kilometres - because nobody pictures 1369 m, and a list of them
-  // in metres is a list of numbers to be converted before they mean anything.
+  function familiesOf(found) {
+    return {
+      park: found.walks.filter(function (walk) { return walk.family === 'park'; }),
+      metro: found.walks.filter(function (walk) { return walk.family === 'metro'; })
+    };
+  }
+  const counted = probes.filter(function (probe) { return probe.found; })[0];
+  const opening = familiesOf(lookupAt(graph, counted.placed.point));
+  const few = familiesOf(lookupAt(graph, counted.placed.point, undefined,
+                                 { park: 1, metro: 1 }));
+  const many = familiesOf(lookupAt(graph, counted.placed.point, undefined,
+                                   { park: 5, metro: 1 }));
+  check('an answer holds as many of each kind as the counts ask for, still nearest first',
+    few.park.length === 1 && few.metro.length === 1
+    && few.park[0].metres === opening.park[0].metres
+    && few.metro[0].metres === opening.metro[0].metres
+    && many.park.length >= opening.park.length && many.park.length <= 5
+    && many.metro.length === 1
+    && many.park.every(function (walk, at) {
+      return at === 0 || walk.metres >= many.park[at - 1].metres;
+    }),
+    'one and one: ' + few.park.length + ' park and ' + few.metro.length +
+      ' station; five and one: ' + many.park.length + ' parks and ' +
+      many.metro.length + ' station, against an opening ' + opening.park.length +
+      ' and ' + opening.metro.length);
+
+  const wasCounts = page.counts;
+  page.counts = { park: 1, metro: 1 };
+  const justEnough = shortNote([{ family: 'park' }, { family: 'metro' }]);
+  page.counts = { park: 4, metro: 2 };
+  const cameUpShort = shortNote([{ family: 'park' }, { family: 'metro' }]);
+  page.counts = wasCounts;
+  check('a list shorter than the counts ask for names the kind that came up short',
+    justEnough === '' && cameUpShort.indexOf('3 more green spaces') >= 0
+    && cameUpShort.indexOf('1 more station') >= 0,
+    justEnough ? 'a list of what was asked for still carried a note: ' + justEnough
+               : cameUpShort.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
+
   const said = [0, 35, 548, 999, 1000, 1369, 4200, 9950, 15500].map(function (metres) {
     return formatMetres(metres);
   });
@@ -3326,11 +2824,6 @@ async function checkWithoutBrowser() {
     said.join(' / ') === '0 m / 35 m / 548 m / 999 m / 1.0 km / 1.4 km / ' +
       '4.2 km / 10 km / 16 km', said.join(' / '));
 
-  // Photon's answer, as the page reads it: a name counts only when it is a
-  // street inside Montreal, and a name the answer repeats counts once. The
-  // coordinates in the same answer are never read at all - which is the whole of
-  // what the page is allowed to take from a service that cannot place an address
-  // as well as the city's own file can.
   const reSpelling = namesOfPhoton({ features: [
     { properties: { name: 'Rue Saint-Denis', osm_key: 'highway',
                     city: 'Montréal', housenumber: '1435' } },
@@ -3347,10 +2840,6 @@ async function checkWithoutBrowser() {
     && reSpelling[1] === 'Rue Sherbrooke',
     reSpelling.length + ' names kept: ' + reSpelling.join(', '));
 
-  // What the five walks look like, for two addresses a reader would know: the
-  // street the lookup settled on, how it settled on it, and each destination
-  // with its walk. Eyeballing these against a map is the check no assertion
-  // here can make.
   function pad(text, width) {
     let out = String(text);
     while (out.length < width) { out += ' '; }
@@ -3377,11 +2866,6 @@ async function checkWithoutBrowser() {
     show(probes.filter(function (probe) { return probe.text === text; })[0]);
   });
 
-  // The page's markup has to hold the boxes the lookup types into and writes into,
-  // the button and the line that arm the map, and the two panels' names with the words
-  // that say which of them is live: a rename in index.html would otherwise leave a
-  // lookup that does nothing, or a column that says the wrong panel is showing, and
-  // nothing here would say so.
   const markup = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
   const wanted = ['lookup-form', 'lookup-text', 'lookup-body', 'lookup-arm',
                   'lookup-hint', 'lookup-head', 'address-state', 'walk-panel',
@@ -3395,10 +2879,6 @@ async function checkWithoutBrowser() {
     'and state words',
     absent.length === 0, absent.join(', '));
 
-  // The field's list is only a listbox when the field says so: the input names it in
-  // aria-controls and opens and closes it in aria-expanded, and the search is loaded
-  // before the file that builds it. Both are the kind of thing a rename or a moved
-  // script tag takes away without anything looking broken.
   const fieldTag = markup.match(/<input[^>]*id='lookup-text'[^>]*>/);
   const searchAt = markup.indexOf('vendor/fuse.min.js');
   check('the field is a combobox over the list under it, and its search is loaded ' +
@@ -3409,9 +2889,6 @@ async function checkWithoutBrowser() {
     && searchAt >= 0 && searchAt < markup.indexOf("src='app.js'"),
     fieldTag ? fieldTag[0] : 'no field in the markup');
 
-  // The list belongs under the field and above the button that arms the map: it is the
-  // field's own list, so it goes where the eye is already looking, and it must not push
-  // the answer below the two acts at the top of the panel.
   const picksAt = markup.indexOf("id='lookup-picks'");
   check('the field\'s list sits under the field, before the button that arms the map',
     picksAt > markup.indexOf("id='lookup-form'")
@@ -3419,11 +2896,6 @@ async function checkWithoutBrowser() {
     picksAt + ' between ' + markup.indexOf("id='lookup-form'") + ' and ' +
       markup.indexOf("id='lookup-arm'"));
 
-  // The button that puts the filters back is a button and not a submit - the column has
-  // nothing to submit, and a submit inside it would reload the page - and it is labelled in
-  // the words on its own face rather than in an aria-label, so the name a reader sees is the
-  // name a screen reader hears. A rename or a move would leave the listener wired to nothing,
-  // so where it sits is checked as well: inside the walk-time panel, before the key.
   const resetTag = markup.match(/<button[^>]*id='walk-reset'[^>]*>([\s\S]*?)<\/button>/);
   const resetAt = markup.indexOf("id='walk-reset'");
   check('the page holds one button that puts the filters back, in the walk-time panel',
@@ -3434,25 +2906,10 @@ async function checkWithoutBrowser() {
     resetTag ? JSON.stringify(resetTag[0]) + ' in the panel'
              : 'no button by that name');
 
-  // --- The answer as drawn --------------------------------------------------
-  //
-  // drawLookup() is the one part of the lookup that otherwise needs a browser to see,
-  // and the one place a pair of numbers in the wrong order would draw five lines into the
-  // Atlantic without failing anything else. So Leaflet and the document are stood in for
-  // here and what the function asked for is checked: five lines, the address at the head
-  // of each, a dot at the end of each to click, five walks listed under the box.
-  //
-  // The stand-ins go in last, so nothing after them sees a map that is not Leaflet's, and
-  // the page's own two destination files are handed to it so a park's name and outline
-  // are the real ones.
+// --- The answer as drawn --------------------------------------------------
   (function () {
     const drawn = [];
     const box = { innerHTML: '' };
-    // The five menus, holding what a reader had chosen before they asked about
-    // an address: an answer puts them back to n/a, which is a change only a page
-    // with a document can see. The redraw that follows writes to the legend and
-    // the status line; what they say is checked elsewhere, so they only have to
-    // be there.
     const menus = {
       'park-minutes': { value: '15' }, 'metro-minutes': { value: '5' },
       'park-kind': { value: 'city' }, 'park-band': { value: '1to5' },
@@ -3478,17 +2935,17 @@ async function checkWithoutBrowser() {
         return dot;
       },
       polyline: function (line, style) {
-        return { kind: 'line', line: line, style: style };
+        const route = { kind: 'line', line: line, style: style, popup: '',
+                        bindPopup: function (html) { route.popup = html; } };
+        return route;
       },
-      // A park's outline: the pieces Leaflet would make from the feature's
-      // polygons, each of which the page dresses with the park's card. One piece
-      // here, which is what most parks are.
       geoJSON: function (feature, options) {
         const piece = {
           kind: 'piece', popup: '',
           bindPopup: function (html) { piece.popup = html; }
         };
         return { kind: 'outline', feature: feature, style: options.style,
+                 interactive: options.interactive,
                  pieces: [piece],
                  eachLayer: function (visit) { [piece].forEach(visit); } };
       },
@@ -3519,7 +2976,12 @@ async function checkWithoutBrowser() {
     const origin = [probe.placed.point[1], probe.placed.point[0]];
     drawLookup(probe.placed.point, probe.found, '1435 Rue Saint-Denis', 'exact');
 
-    const lines = drawn.filter(function (layer) { return layer.kind === 'line'; });
+    const lines = drawn.filter(function (layer) {
+      return layer.kind === 'line' && layer.style.interactive !== false;
+    });
+    const casings = drawn.filter(function (layer) {
+      return layer.kind === 'line' && layer.style.interactive === false;
+    });
     const dots = drawn.filter(function (layer) { return layer.kind === 'dot'; });
     check('the answer is drawn as one line per destination, from the address',
       lines.length === DESTINATION_PARKS + DESTINATION_STATIONS,
@@ -3529,8 +2991,6 @@ async function checkWithoutBrowser() {
         return layer.line[0][0] === origin[0] && layer.line[0][1] === origin[1];
       }), JSON.stringify(lines.length ? lines[0].line[0] : null) + ' against ' +
       JSON.stringify(origin));
-    // A dot the reader can click is a dot with a card on it. The pointer at the
-    // address is two marks - a halo and a core - and only the core carries one.
     const clickable = dots.filter(function (dot) { return dot.popup; });
     check('every line ends on a dot the reader can click',
       lines.length > 0
@@ -3551,22 +3011,48 @@ async function checkWithoutBrowser() {
       && box.innerHTML.indexOf('<ol>') < 0
       && (box.innerHTML.match(/<b>[^<]*<\/b> &ndash; /g) || []).length ===
         DESTINATION_PARKS + DESTINATION_STATIONS
-      && (box.innerHTML.match(/<span class="far">[^<]*<\/span><\/li>/g) || [])
+      && (box.innerHTML.match(/<span class="far">[^<]*<\/span>(?: <span class="size">[^<]*<\/span>)?<\/li>/g) || [])
         .length === DESTINATION_PARKS + DESTINATION_STATIONS
       && box.innerHTML.indexOf('Rue Saint-Denis') >= 0,
       (box.innerHTML.match(/<li>/g) || []).length + ' walks listed, ' +
       (box.innerHTML.match(/<span class="far">/g) || []).length +
       ' with a distance');
 
-    // The five places the list names have to be findable on the map itself: each
-    // park as the shape the city drew (with its own card, so a click on it still
-    // answers) and each destination wearing its name.
-    const outlines = drawn.filter(function (layer) { return layer.kind === 'outline'; });
+    const sizes = box.innerHTML.match(/<span class="size">[^<]*<\/span>/g) || [];
+    check('every park in the list under the field carries its size in hectares',
+      sizes.length === DESTINATION_PARKS
+      && sizes.every(function (span) { return /\d+(\.\d+)? ha/.test(span); }),
+      sizes.length + ' sizes: ' + sizes.join(' '));
+
+    const outlines = drawn.filter(function (layer) {
+      return layer.kind === 'outline' && layer.interactive !== false;
+    });
+    const parkHaloes = drawn.filter(function (layer) {
+      return layer.kind === 'outline' && layer.interactive === false;
+    });
     check('every park the answer names is drawn as its own shape, with its card',
       outlines.length === DESTINATION_PARKS && outlines.every(function (layer) {
         return layer.feature && typeof layer.pieces[0].popup === 'function'
           && String(layer.pieces[0].popup()).indexOf('Size:') >= 0;
       }), outlines.length + ' outlines drawn, ' + drawn.length + ' layers');
+
+    check('every park drawn for an answer is lifted off the map by a halo of its own',
+      parkHaloes.length === DESTINATION_PARKS && outlines.every(function (layer, at) {
+        return parkHaloes[at] && parkHaloes[at].feature === layer.feature
+          && parkHaloes[at].style.weight > layer.style.weight
+          && parkHaloes[at].pieces[0].popup === '';
+      }), parkHaloes.length + ' haloes of ' + outlines.length + ' outlines');
+
+    check('every walk is drawn over a wider white casing, which starts with it',
+      casings.length === lines.length && casings.every(function (casing, at) {
+        return casing.style.weight > lines[at].style.weight
+          && casing.line[0][0] === origin[0] && casing.line[0][1] === origin[1];
+      }), casings.length + ' casings of ' + lines.length + ' walks');
+
+    check('every route opens a card naming its destination and its walk',
+      lines.length > 0 && lines.every(function (route) {
+        return /strong/.test(route.popup) && / on foot, /.test(route.popup);
+      }), lines.length ? String(lines[0].popup) : 'no routes');
 
     const tags = drawn.reduce(function (all, layer) {
       const each = layer.kind === 'outline' ? layer.pieces : [layer];
@@ -3578,10 +3064,6 @@ async function checkWithoutBrowser() {
       tags.length === DESTINATION_PARKS + DESTINATION_STATIONS
       && new Set(tags).size === tags.length, tags.join(' / '));
 
-    // The point the answer is measured from wears a map's "you are here": a halo
-    // under the five lines with a dark core over them, both at the address, and
-    // the core says in words what the two circles mean, because a shape on its own
-    // has to be interpreted.
     const pointers = dots.filter(function (dot) {
       return dot.at[0] === origin[0] && dot.at[1] === origin[1];
     });
@@ -3609,10 +3091,6 @@ async function checkWithoutBrowser() {
       }), JSON.stringify(fits.length ? fits[0].options : null) + ' on ' +
       (fits.length ? fits[0].points.length : 0) + ' points');
 
-    // Asking a filter and asking an address are not drawn together. The answer
-    // put the five menus back to n/a, and says so under its own five walks: the
-    // dots and five named walks on one map would read as one answer that
-    // contradicts itself.
     const held = Object.keys(menus).filter(function (id) {
       return menus[id].value !== FILTER_NONE[id];
     });
@@ -3622,9 +3100,6 @@ async function checkWithoutBrowser() {
                   : 'the menus read ' + Object.keys(menus).map(function (id) {
                       return menus[id].value; }).join(', '));
 
-    // A refusal has to take the last answer off the map as well as say why: a
-    // reader who then asks about a street that does not exist must not be left
-    // with five lines to parks they asked about a moment before.
     const before = drawn.length;
     sayLookup('No street by that name in the street file.');
     check('a refusal clears the last answer off the map, and says why',
@@ -3633,10 +3108,6 @@ async function checkWithoutBrowser() {
       before + ' layers drawn, ' + drawn.length + ' left, and the box says ' +
       (box.innerHTML.indexOf('No street by that name') >= 0 ? 'why' : 'nothing'));
 
-    // The other way round: a filter asked of the map takes the answer off it and
-    // says so, rather than leaving the dots and the five walks to be read as one
-    // answer. The corners are stood aside for this call - the dots are not what
-    // the check is about, and there are a quarter of a million of them.
     drawLookup(probe.placed.point, probe.found, '1435 Rue Saint-Denis', 'exact');
     const stood = walk.corners;
     walk.corners = [];
@@ -3649,9 +3120,6 @@ async function checkWithoutBrowser() {
       (box.innerHTML.indexOf('filters are showing instead') >= 0 ? 'why'
                                                                 : 'nothing'));
 
-    // Putting the filters back to n/a leaves nothing drawn at all, and the box has
-    // to say that rather than leaving the note about filters showing over filters
-    // that show nothing.
     menus['park-minutes'].value = 'none';
     afterChange();
     walk.corners = stood;
@@ -3661,10 +3129,6 @@ async function checkWithoutBrowser() {
       drawn.length + ' layers drawn, and the box says ' +
       (box.innerHTML.indexOf('filters are back on n/a') >= 0 ? 'so' : 'otherwise'));
 
-    // The button under the filters asks for the same thing in one press rather than in as
-    // many presses as there are menus set. Its listener calls resetFilters() and nothing
-    // else, so that is what is called here: four menus moved off what they open in go back
-    // in one go, and the map is left asked nothing at all.
     const stoodAgain = walk.corners;
     walk.corners = [];
     menus['park-minutes'].value = '15';
@@ -3684,9 +3148,6 @@ async function checkWithoutBrowser() {
       askedBefore + ' asked, ' + moved + ' menus moved, and ' +
         (still.length ? 'still held: ' + still.join(', ') : 'every menu on n/a'));
 
-    // And a press of it on a panel already on n/a is not a press that does anything: no
-    // menu moves, the map is not redrawn through afterChange() and the box is not written
-    // over a second time, so a reader who presses it twice does not hear it twice.
     const words = box.innerHTML;
     const again = resetFilters();
     check('a second press of it moves nothing, and leaves the box as it was',
@@ -3695,10 +3156,6 @@ async function checkWithoutBrowser() {
         (box.innerHTML === words ? 'the same thing' : 'something new'));
     walk.corners = stoodAgain;
 
-    // A point picked off the map is named under the field and nothing else: the dot
-    // says "you are here" and the heading says which point it was, so a card on the
-    // dot repeating it would be a click with nothing behind it. An address keeps its
-    // card, because the spelling the lookup had to correct to is nowhere else.
     const stoodCorner = walk.corners;
     walk.corners = [];
     drawLookup(probe.placed.point, probe.found, 'The point you picked', null);
@@ -3721,15 +3178,7 @@ async function checkWithoutBrowser() {
     page.lookupGroup = realGroup;
   })();
 
-  // --- Which of the two panels the map is showing ---------------------------
-  //
-  // The column says which of its two ways of colouring the map is the one on it in a
-  // way a reader can see without reading anything - a rail of the accent down the live
-  // panel's edge, its name taken to the page's ink, its glyph to the accent - and the
-  // words in the two names say it again for a reader who reads them. All of that is one
-  // class on the body and two words, so what those are in each of the three states is
-  // checked here, along with the agreement between them: a rail round one panel and a
-  // word claiming the other would be worse than neither.
+// --- Which of the two panels the map is showing ---------------------------
   (function () {
     const realDocument = global.document;
     const words = { 'walk-state': '', 'address-state': '' };
@@ -3740,9 +3189,6 @@ async function checkWithoutBrowser() {
           if (on) { held.add(name); } else { held.delete(name); }
         }
       } },
-      // Only the two words are stood in for: showMode() writes those and nothing else,
-      // and an id it does not know is a page with no such panel, which is the other
-      // case it has to survive.
       getElementById: function (id) {
         if (!Object.prototype.hasOwnProperty.call(words, id)) { return null; }
         return { set textContent(text) { words[id] = text; } };
@@ -3786,8 +3232,6 @@ async function checkWithoutBrowser() {
     page.answered = answered;
     walk.asked = asked;
 
-    // And with no document at all - which is this page under node, once the stand-in
-    // above is taken away - there is nowhere to write, and nothing may throw trying.
     const threw = (function () {
       try { global.document = undefined; showMode(); return false; }
       catch (error) { return error.message; }
@@ -3797,14 +3241,302 @@ async function checkWithoutBrowser() {
       threw === false, String(threw));
   })();
 
-  // --- The arm on the map ----------------------------------------------------
-  //
-  // A click on the map asks a question only once the reader has said so, and the rule
-  // that decides is one function of two facts, so every case is run here rather than
-  // left to a browser: an unarmed click on the map is nothing, an armed one on the map is
-  // a question, a click on a drawn shape is that shape's own popup either way, and a
-  // click on the mask is a question about a place the page does not measure. The mask is
-  // stood in for, since under node the map never loaded one.
+// --- Which scope the column is asking in -----------------------------------
+  const scopeTag = (markup.match(/<div[^>]*id='scope'[^>]*>/) || [])[0] || '';
+  const hereRadio = (markup.match(/<input[^>]*id='scope-here'[^>]*>/) || [])[0] || '';
+  const cityRadio = (markup.match(/<input[^>]*id='scope-city'[^>]*>/) || [])[0] || '';
+  check('the column offers its two scopes as one group of two radios, a point first',
+    scopeTag !== '' && /role='radiogroup'/.test(scopeTag)
+    && /aria-labelledby='scope-head'/.test(scopeTag)
+    && /name='scope'/.test(hereRadio) && /value='here'/.test(hereRadio)
+    && /\schecked[\s>]/.test(hereRadio)
+    && /name='scope'/.test(cityRadio) && /value='city'/.test(cityRadio)
+    && !/\schecked[\s>]/.test(cityRadio)
+    && markup.indexOf("id='scope'") < markup.indexOf("id='lookup'")
+    && markup.indexOf("id='scope'") < markup.indexOf("id='walk-panel'"),
+    hereRadio + ' / ' + cityRadio);
+
+  function choicesIn(id) {
+    const block = (markup.match(new RegExp("<select id='" + id +
+      "'[\\s\\S]*?</select>")) || [''])[0];
+    const said = [];
+    const option = /<option value='([^']*)'( selected)?>([^<]*)<\/option>/g;
+    let found = option.exec(block);
+    while (found) {
+      said.push({ key: found[1], label: found[3], picked: !!found[2] });
+      found = option.exec(block);
+    }
+    return { said: said, picked: said.filter(function (each) { return each.picked; }) };
+  }
+  const parkCounts = choicesIn('park-count');
+  const metroCounts = choicesIn('metro-count');
+  const countsRow = (markup.match(/<p class='counts'>[\s\S]*?<\/p>/) || [''])[0];
+  check('the address panel asks how many of each kind an answer holds, and opens at ' +
+    'three and two',
+    parkCounts.said.length === 5 && parkCounts.picked.length === 1
+    && Number(parkCounts.picked[0].key) === DESTINATION_PARKS
+    && metroCounts.said.length === 5 && metroCounts.picked.length === 1
+    && Number(metroCounts.picked[0].key) === DESTINATION_STATIONS
+    && countsRow.indexOf("id='park-count'") >= 0
+    && countsRow.indexOf("id='metro-count'") >= 0
+    && countsRow.indexOf('green spaces') >= 0
+    && markup.indexOf("id='park-count'") > markup.indexOf("id='lookup'")
+    && markup.indexOf("id='park-count'") < markup.indexOf("id='lookup-form'"),
+    parkCounts.picked.map(function (each) { return each.key; }).join('') + ' parks, ' +
+    metroCounts.picked.map(function (each) { return each.key; }).join('') +
+    ' stations, from ' + parkCounts.said.length + ' and ' + metroCounts.said.length +
+    ' choices');
+
+  const style = fs.readFileSync(path.join(__dirname, 'style.css'), 'utf8');
+  check('the stylesheet shows the panel in scope and hides the other',
+    /body\.scope-here #walk-panel\s*,[\s\S]{0,40}body\.scope-city #lookup\s*\{[^}]*display:\s*none;/.test(style)
+    && style.indexOf('.either') < 0,
+    (style.match(/body\.scope-[^{]*\{[^}]*\}/g) || []).join(' '));
+
+  (function () {
+    const realDocument = global.document;
+    const held = new Set();
+    const radios = { 'scope-here': { checked: true }, 'scope-city': { checked: false } };
+    global.document = {
+      body: { classList: { toggle: function (name, on) {
+        if (on) { held.add(name); } else { held.delete(name); }
+      } } },
+      getElementById: function (id) { return radios[id] || null; }
+    };
+    const was = page.scope;
+    function state() {
+      return { scope: page.scope, here: held.has('scope-here'),
+               city: held.has('scope-city'),
+               hereRadio: radios['scope-here'].checked,
+               cityRadio: radios['scope-city'].checked };
+    }
+    setScope('city');
+    const city = state();
+    setScope('here');
+    const here = state();
+    setScope('somewhere else');
+    const other = page.scope;
+    global.document = undefined;
+    const threw = (function () {
+      try { setScope('city'); return false; } catch (error) { return error.message; }
+    })();
+    const bare = page.scope;
+    page.scope = was;
+    setScope(was);
+    global.document = realDocument;
+    check('choosing a scope marks the body once, and says the same on the radios',
+      city.scope === 'city' && city.city === true && city.here === false
+      && city.cityRadio === true && city.hereRadio === false
+      && here.scope === 'here' && here.here === true && here.city === false
+      && here.hereRadio === true && here.cityRadio === false
+      && other === 'here', JSON.stringify([city, here, other]));
+    check('choosing a scope needs no document, and throws nothing',
+      threw === false && bare === 'city', String(threw));
+  })();
+
+// --- Saved views -----------------------------------------------------------
+  const savedTag = (markup.match(/<section[^>]*id='saved'[^>]*>/) || [])[0] || '';
+  const shelfIds = ['saved-head', 'saved-state', 'saved-step', 'saved-prev',
+                    'saved-here', 'saved-next', 'saved-list', 'saved-say',
+                    'saved-save'];
+  check('the column has a shelf of saved views under both panels, above the legend',
+    savedTag !== '' && /aria-labelledby='saved-head'/.test(savedTag)
+    && shelfIds.every(function (id) { return markup.indexOf("id='" + id + "'") >= 0; })
+    && /id='saved-say' aria-live='polite'/.test(markup)
+    && markup.indexOf("id='saved'") > markup.indexOf("id='walk-reset'")
+    && markup.indexOf("id='saved'") < markup.indexOf("id='legend'"),
+    savedTag);
+
+  const pageScripts = (markup.match(/<script src='[^']+'><\/script>/g) || []);
+  check('the page loads views.js once, after app.js, and hands it a view\'s three parts',
+    pageScripts.indexOf("<script src='app.js'></script>") >= 0
+    && pageScripts.indexOf("<script src='views.js'></script>")
+      > pageScripts.indexOf("<script src='app.js'></script>")
+    && /addViews\(\{ capture: captureView, name: viewName, apply: applyView \}\);/
+      .test(markup)
+    && markup.indexOf("src='memory.js'") < 0
+    && !fs.existsSync(path.join(__dirname, 'memory.js')),
+    pageScripts.join(' '));
+
+  const viewsSource = fs.readFileSync(path.join(__dirname, 'views.js'), 'utf8');
+  check('views.js keeps the views in this browser, and keeps nothing it was refused',
+    /function addViews\(parts\)/.test(viewsSource)
+    && /fwdm-views:/.test(viewsSource)
+    && /localStorage\.getItem/.test(viewsSource)
+    && /localStorage\.setItem/.test(viewsSource)
+    && /version: 1/.test(viewsSource)
+    && viewsSource.indexOf('innerHTML') < 0
+    && /go\.textContent = nameOf\(view\)/.test(viewsSource)
+    && /if \(!writeStore\(wanted\)\) \{[\s\S]{0,160}?return;/.test(viewsSource),
+    viewsSource.length + ' bytes');
+
+  (function () {
+    const realDocument = global.document;
+    const realMap = map;
+    const wasCounts = page.counts;
+    const wasScope = page.scope;
+    const wasLast = page.last;
+    global.document = undefined;
+    map = null;
+    page.counts = null;
+    page.last = null;
+    page.scope = 'city';
+    const blank = captureView();
+    page.last = { point: [-73.6, 45.5], label: '4250 Rue Sherbrooke Est',
+                  how: 'address' };
+    const answered = captureView();
+    page.last = wasLast;
+    page.scope = wasScope;
+    page.counts = wasCounts;
+    map = realMap;
+    global.document = realDocument;
+    check('a view is the scope, the counts, the five menus and the point, or nothing',
+      blank.scope === 'city'
+      && JSON.stringify(blank.counts) ===
+        JSON.stringify({ park: DESTINATION_PARKS, metro: DESTINATION_STATIONS })
+      && Object.keys(blank.filters).length === 5
+      && Object.keys(FILTER_NONE).every(function (id) {
+        return blank.filters[id] === FILTER_NONE[id];
+      })
+      && blank.at === null && blank.camera === null
+      && !!answered.at && answered.at.lng === -73.6 && answered.at.lat === 45.5
+      && answered.at.label === '4250 Rue Sherbrooke Est'
+      && answered.at.how === 'address',
+      JSON.stringify([blank, answered]));
+  })();
+
+  (function () {
+    const realDocument = global.document;
+    const values = { 'park-minutes': '15', 'park-kind': 'city', 'park-band': '10up',
+                     'metro-minutes': 'none', 'metro-kind': 'stepfree',
+                     'park-count': '4', 'metro-count': '1' };
+    global.document = {
+      getElementById: function (id) {
+        return Object.prototype.hasOwnProperty.call(values, id)
+          ? { value: values[id] } : null;
+      }
+    };
+    const wasCounts = page.counts;
+    const wasLast = page.last;
+    page.counts = null;
+    page.last = null;
+    const view = captureView();
+    page.counts = wasCounts;
+    page.last = wasLast;
+    global.document = realDocument;
+    check('a view built from the page reads the menus the map was drawn from',
+      view.filters['park-minutes'] === '15' && view.filters['park-kind'] === 'city'
+      && view.filters['park-band'] === '10up'
+      && view.filters['metro-minutes'] === 'none'
+      && view.filters['metro-kind'] === 'stepfree'
+      && view.counts.park === 4 && view.counts.metro === 1
+      && viewName(view) === 'Within 15 min of a city park of 10 ha or more',
+      JSON.stringify([view, viewName(view)]));
+  })();
+
+  const calls = [
+    { view: { scope: 'here', filters: {}, at: { label: '4250 Rue Sherbrooke Est' } },
+      want: '4250 Rue Sherbrooke Est' },
+    { view: { scope: 'city',
+              filters: { 'park-minutes': '5', 'park-kind': 'any', 'park-band': '1to5' } },
+      want: 'Within 5 min of a green space of 1 to 5 ha' },
+    { view: { scope: 'city', filters: { 'metro-minutes': '30', 'metro-kind': 'stepfree' } },
+      want: 'Within 30 min of a step-free metro entrance' },
+    { view: { scope: 'city', filters: { 'park-minutes': '15', 'metro-minutes': '5' } },
+      want: '15 min to green space, 5 min to metro' },
+    { view: { scope: 'city', filters: {} }, want: 'The whole city, nothing asked' },
+    { view: { scope: 'here', filters: {} }, want: 'Nothing asked' }
+  ];
+  check('a saved view is named for the question it asks, not for where the map was',
+    calls.every(function (one) { return viewName(one.view) === one.want; }),
+    calls.map(function (one) { return viewName(one.view); }).join(' | '));
+
+  (function () {
+    const realDocument = global.document;
+    const wasCounts = page.counts;
+    const wasScope = page.scope;
+    const wasAsked = walk.asked;
+    const choices = {
+      'park-minutes': ['none', '5', '15', '30'],
+      'park-kind': ['any', 'city', 'borough', 'other'],
+      'park-band': ['any', '0to1', '1to5', '5to10', '10up'],
+      'metro-minutes': ['none', '5', '15', '30'],
+      'metro-kind': ['any', 'stepfree'],
+      'park-count': ['1', '2', '3', '4', '5'],
+      'metro-count': ['1', '2', '3', '4', '5']
+    };
+    const menus = {};
+    Object.keys(choices).forEach(function (id) {
+      menus[id] = { value: FILTER_NONE[id] || (id === 'park-count' ? '3' : '2'),
+                    options: choices[id].map(function (value) { return { value: value }; }) };
+    });
+    global.document = { getElementById: function (id) { return menus[id] || null; } };
+    const said = applyView({
+      scope: 'city', counts: { park: 4, metro: 5 },
+      filters: { 'park-minutes': '30', 'park-kind': 'borough', 'park-band': '10up',
+                 'metro-minutes': 'none', 'metro-kind': 'stepfree' },
+      at: null, camera: null
+    });
+    const back = { minutes: menus['park-minutes'].value,
+                   kind: menus['park-kind'].value,
+                   band: menus['park-band'].value,
+                   metro: menus['metro-minutes'].value,
+                   entrance: menus['metro-kind'].value,
+                   counts: menus['park-count'].value + '/' + menus['metro-count'].value,
+                   scope: page.scope };
+    const junk = applyView({
+      scope: 'here', counts: { park: 9, metro: 0 },
+      filters: { 'park-minutes': '45', 'park-kind': 'nonsense' }, at: null
+    });
+    const kept = { minutes: menus['park-minutes'].value,
+                   kind: menus['park-kind'].value,
+                   counts: menus['park-count'].value + '/' + menus['metro-count'].value,
+                   scope: page.scope };
+    const blank = applyView({ scope: 'here', counts: { park: 3, metro: 2 },
+                              filters: FILTER_NONE, at: null });
+    page.scope = wasScope;
+    page.counts = wasCounts;
+    walk.asked = wasAsked;
+    global.document = realDocument;
+    check('a view is put back through the menus, and a choice the page no longer ' +
+      'offers is left alone',
+      said === 'filtered' && back.minutes === '30' && back.kind === 'borough'
+      && back.band === '10up' && back.metro === 'none'
+      && back.entrance === 'stepfree' && back.counts === '4/5'
+      && back.scope === 'city'
+      && junk === 'filtered' && kept.minutes === '30' && kept.kind === 'borough'
+      && kept.counts === '4/5' && kept.scope === 'here'
+      && blank === 'empty',
+      JSON.stringify([said, back, junk, kept, blank]));
+  })();
+
+  (function () {
+    const realDocument = global.document;
+    const wasScope = page.scope;
+    const wasAsked = walk.asked;
+    global.document = undefined;
+    const filters = applyView({ scope: 'city', counts: { park: 2, metro: 1 },
+                                filters: FILTER_NONE, at: null });
+    const point = applyView({ scope: 'here', counts: { park: 3, metro: 2 },
+                              filters: FILTER_NONE,
+                              at: { lng: -73.6, lat: 45.5, label: 'a', how: 'click' } });
+    const moved = page.scope;
+    page.scope = wasScope;
+    walk.asked = wasAsked;
+    global.document = realDocument;
+    check('a view on a page with no document moves the scope and claims nothing else',
+      filters === 'empty' && point === 'loading' && moved === 'here',
+      JSON.stringify([filters, point, moved]));
+  })();
+
+  check('the stylesheet draws the shelf, and neither scope can hide it',
+    /#saved-step\s*\{/.test(style) && /#saved-save\s*\{/.test(style)
+    && /\.saved-row\s*\{/.test(style) && /\.saved-drop\s*\{/.test(style)
+    && /\.saved-go\s*\{/.test(style) && /#saved-say:empty\s*\{/.test(style)
+    && !/body\.scope-[^{]*#saved/.test(style),
+    (style.match(/body\.scope-[^{]*\{[^}]*\}/g) || []).join(' '));
+
+// --- The arm on the map ----------------------------------------------------
   const realMask = page.mask;
   page.mask = { kind: 'mask' };
   const shape = { kind: 'park' };
@@ -3826,11 +3558,6 @@ async function checkWithoutBrowser() {
     }).join('; '));
   page.mask = realMask;
 
-  // Arming shows in three places at once - the button's pressed state, the class
-  // that rings the map, and the line under the field - and disarming puts all three
-  // back. All three are writes to the document, so the document is stood in for; a
-  // page that has none (this one, under node) must not be written to at all, which
-  // is what the first call below shows.
   (function () {
     const pressed = { value: null,
       setAttribute: function (name, value) {
@@ -3867,11 +3594,6 @@ async function checkWithoutBrowser() {
       'armed ' + JSON.stringify(up) + ', down ' + JSON.stringify(down));
   })();
 
-  // The line under the button stands empty until the map is armed, so the markup must
-  // hold that element already: empty, a live region, and not hidden - a region taken out
-  // of the accessibility tree, or one inserted at the moment it has something to say, is
-  // announced by nothing. The markup's own line breaks are collapsed first, since they
-  // are indentation rather than prose.
   const hintTag = (markup.match(/<p[^>]*id='lookup-hint'[^>]*>/) || [])[0] || '';
   const hintInMarkup = (markup.match(/id='lookup-hint'[^>]*>([\s\S]*?)<\/p>/) || [])[1];
   const collapsed = String(hintInMarkup || '').replace(/\s+/g, ' ').trim();
@@ -3882,9 +3604,6 @@ async function checkWithoutBrowser() {
     JSON.stringify(collapsed) + ' in the markup, and the tag reads ' +
       JSON.stringify(hintTag));
 
-  // A walk inside a minute, as the five walks under the field and the popups say it: a
-  // bound rather than words, and escaped wherever it is written into a card, since "<"
-  // opens a tag in HTML.
   const inside = formatWalk(59);
   check('a walk inside a minute is said as a bound, and escaped where it is printed',
     inside === '< 1 min' && formatWalk(0) === '< 1 min' && formatWalk(60) === '1 min'
@@ -3892,9 +3611,6 @@ async function checkWithoutBrowser() {
     JSON.stringify(inside) + ', ' + JSON.stringify(formatWalk(60)) + ', ' +
     escapeHtml(inside));
 
-  // The key's counts are printed in whichever colour the shade under them can carry:
-  // white at the dark end of either ramp, the page's ink at the pale end, where white
-  // stops being legible.
   const pale = [shadeColour('park', WALK_SHADES - 1), shadeColour('metro', WALK_SHADES - 1)];
   const dark = [shadeColour('park', 0), shadeColour('metro', 0)];
   check('a count on the key is white on the dark end of a ramp and ink on the pale end',
@@ -3903,10 +3619,61 @@ async function checkWithoutBrowser() {
     pale.map(function (colour) { return colour + ' ' + inkOn(colour); }).join(', ') +
     '; ' + dark.map(function (colour) { return colour + ' ' + inkOn(colour); }).join(', '));
 
-  // A menu's words are written twice: once in the markup, which is what a reader
-  // sees before the file arrives, and once by fillMenu(), which is what they see
-  // after it. Both have to say the same thing, or every load ends with a menu
-  // renaming itself a second after the page opens.
+  (function () {
+    const realDocument = global.document;
+    const box = { innerHTML: '' };
+    global.document = { getElementById: function () { return box; } };
+    const asked = walk.asked;
+    const at = function (band) {
+      return { family: 'park', minutes: 15,
+               layer: { kind: 'city', band: band, within: {} } };
+    };
+
+    walk.asked = {};
+    drawLegend(newCounts(), []);
+    const empty = box.innerHTML;
+
+    walk.asked = { park: at('any') };
+    drawLegend(newCounts(), ['park']);
+    const wide = box.innerHTML;
+
+    walk.asked = { park: at('10up') };
+    drawLegend(newCounts(), ['park']);
+    const sized = box.innerHTML;
+
+    walk.asked = { park: at('10up'),
+                   metro: { family: 'metro', minutes: 15,
+                            layer: { kind: 'any', within: {} } } };
+    drawLegend(newCounts(), ['park', 'metro']);
+    const both = box.innerHTML;
+
+    walk.asked = asked;
+    global.document = realDocument;
+
+    const marks = (empty.match(/<li>/g) || []).length;
+    check('the key says what the four marks on the map are, before any question is asked',
+      marks === 4 && empty.indexOf('What the map draws') >= 0
+      && empty.indexOf('Green space, as the city drew it') >= 0
+      && empty.indexOf('Metro station') >= 0 && empty.indexOf('Metro entrance') >= 0
+      && empty.indexOf('Street corner, coloured by its walk') >= 0,
+      marks + ' marks named');
+
+    check('the key names the two units the map measures in: minutes and streets',
+      empty.indexOf('walking minutes') >= 0
+      && empty.indexOf('number of streets that meet at the corner') >= 0);
+
+    const marked = function (html) { return (html.match(/data-asked/g) || []).length; };
+    check('the band at the edge of the key is marked as the time that was asked for',
+      marked(empty) === 0 && marked(wide) === 1 && marked(both) === 2,
+      marked(empty) + ' marked with nothing asked, ' + marked(wide) + ' with one, ' +
+      marked(both) + ' with two');
+
+    check('a question about a size band explains hectares, and no other question does',
+      sized.indexOf('one hectare is 100 m by 100 m') >= 0
+      && wide.indexOf('one hectare') < 0
+      && empty.indexOf('one hectare') < 0);
+  })();
+
   const menus = [['park-minutes', minuteChoices(dots)],
                  ['park-kind', dots.kinds],
                  ['park-band', dots.bands],
@@ -3944,10 +3711,10 @@ async function checkWithoutBrowser() {
   process.exitCode = failures ? 1 : 0;
 }
 
-// The page is built when there is a document to build it into; run this file
-// with node and there is not, so it checks itself instead.
 if (typeof document === 'undefined') {
   checkWithoutBrowser();
 } else {
   start();
 }
+
+

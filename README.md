@@ -1,34 +1,41 @@
 # Feature Walking Distance Map - Walking distance to Montreal's parks and metro stations
 
-While we don't pick where we're born, we later in life get to pick where we'll live; this tool aims to make that process easier.
+We don't pick where we're born, but we do pick where we live. This map makes that choice easier.
 
-Currently, a prospective homebuyer or renter in the city of Montreal cannot easily have a visualization of the areas within the city that are within a reasonable walking distance of physical features that matters to them. This map tackles that by allowing to look-up addresses to see their proximity to parks and metro stations, along with displaying a proximity dot map for the entirety of the city.
+A prospective homebuyer or renter in Montreal has no easy way to see which parts of the city are a short walk from the parks and metro stations they care about. This map fixes that: look up an address to see its nearest parks and stations with a drawn walking route, or set a walking time and colour every street corner of the city by how close it is.
 
 ## About
 
-This site was created in the context of an AI-assisted programming geography class, GEOG 464.
+Built for GEOG 464, an AI-assisted programming geography course.
 
-The map covers all boroughs of the city of Montreal, meaning it excludes the independent municipalities that are greyed out.
+The map covers Montreal's 19 boroughs; the independent municipalities around them are greyed out.
 
-All data comes from public sources, converted to GeoJSONs, and drawn with LeafletJS.
-
-The data is first fetched from public sources, after which it is cleaned and turned into GeoJSONs with metro points, green space polygons, borough outlines, and street corners with their walk times.
+Public data is cleaned and turned into GeoJSONs - metro entrances, green spaces, borough outlines, and street corners with pre-computed walk times - and drawn with Leaflet.
 
 ## Using the site
 
-The site is live at <https://alluvial-fan.github.io/fwdm/>. It needs no account and no installation, the page reads its own GeoJSON from `site/data/` and its tiles from OpenStreetMap.
+The site is live at <https://alluvial-fan.github.io/fwdm/>: no account, no install. It reads its own GeoJSON from `site/data/` and its tiles from OpenStreetMap.
 
-To run it locally, clone the repository and open [site/index.html](site/index.html) with [Live Server](https://marketplace.visualstudio.com/items?itemName=ritwickdey.LiveServer) in VS Code or VSCodium. Running the raw HTML file directly will not open the site's data, and the site must be run online, since it requires data to be loaded in from LeafletJS and OpenStreetMap.
+To run it locally, open [site/index.html](site/index.html) with [Live Server](https://marketplace.visualstudio.com/items?itemName=ritwickdey.LiveServer) in VS Code. Opening the file directly will not load the data.
 
-A reader can do three things:
+A reader can do four things:
 
 - **Filter.** Parks, metros or both, with walk-time ranges, green spaces by types and size, and whether the metro entrance must be step-free; one button under the filters puts every menu back to n/a.
 - **Pick on map.** Press the "Pick on Map" button, then click a spot to measure from there.
 - **Type an address.** A house number and a street name; the page finds it and (assuming it's within the boundaries) measures from there.
+- **Keep a view.** Save what the column is showing to a shelf under the two panels, step back to it later, or forget it. See [Saved views](#saved-views).
+
+### Saved views
+
+The column keeps a shelf of the questions already asked, so a house hunt does not mean retyping the same address every evening. **Save this view** keeps whatever the page is showing: the point asked about, the five filters, the counts, the scope, and where the map was looking. A row or the two step buttons puts a view back; the cross beside a row forgets it.
+
+Views live in this browser's `localStorage` under `fwdm-views:`, twenty at a time, per browser and per copy of the site. Nothing is sent anywhere. A browser that refuses the write - private mode, no room left - says so and keeps nothing.
+
+The storage pattern follows the GEOG 464 `memory.js` kit (© 2026 Luke Russell): read the store on open, say how many are kept, and never claim a save that did not land. What is saved here is the page's own state.
 
 ### Limitations
 
-Distances to metro stations are really distances to the entrance, meaning that actual distance from entrance to the platform will increase distance slightly and in an unequal fashion between each station. The street file only has "real" roads, meaning no shortcuts or pathways through parks or other public land will be calculated. It also assumes a constant walking speed and doesn't take into consideration construction or walking up hills or being stopped at traffic lights. Some street types (class 8, motorways) are ignored across the board as they SHOULD all be expressways pedestrians cannot walk on. Two of Vendôme's four entrances (M70/M71) are not attached to the street network; the station is still reachable through its other two entrances.
+Metro walks end at the entrance, not the platform. The street file has only "real" roads: no shortcuts through parks or other public land. It assumes a constant walking speed and ignores construction, hills and traffic lights. Motorways (street class 8) are ignored: pedestrians cannot walk them. Two of Vendôme's four entrances (M70/M71) are not attached to the street network; the station is still reachable through its other two.
 
 
 
@@ -60,7 +67,7 @@ While I have the data for non-Montreal municipalities on the island of Montreal,
 
 ### Initial testing (before A2)
 
-A friend tested the build I was preparing for A2, and they found that when refreshing the page, the map and what was visible on it were reset with exceptiong for the filter selections. This meant the map was now blank but filter had options selected. I resolved this by adding a check which makes sure the map displays what the filters are set at.
+A friend tested the build I was preparing for A2, and they found that when refreshing the page, the map and what was visible on it were reset with the exception of the filter selections. This meant the map was now blank but the filters had options selected. I resolved this by adding a check which makes sure the map displays what the filters are set at.
 
 ### Five-second test (during A2 week)
 
@@ -118,7 +125,7 @@ After:
 
 ![alt text](/screenshots/A3_Part3_after.png)
 
-The fix spans several files and several sections of the code, but the main sections are found in `site\app.js`, from lines 2107 to 2358. When you pause in typing, a street names json is downloaded in the background. From that, fuse (ignoring the house number) will attempt to match similarities and returns 40 closest matches. From that, it creates the dropdown list. What I don't fully yet understand is how fuse.js works. It was recommended to me by a TA and I understand what it does, but not the intricacies of how it works.
+The fix spans several files and several sections of the code, but the main sections are found in `site\app.js`, from lines 1662 to 1844. When you pause in typing, a street names json is downloaded in the background. From that, fuse (ignoring the house number) will attempt to match similarities and returns 40 closest matches. From that, it creates the dropdown list. What I don't fully yet understand is how fuse.js works. It was recommended to me by a TA and I understand what it does, but not the intricacies of how it works.
 
 ## AI Disclosure
 
@@ -144,7 +151,7 @@ Taken from the STM developer homepage ([www.stm.info/en/about/developers](https:
 
 File URL: [www.stm.info/sites/default/files/gtfs/gtfs_stm.zip](https://www.stm.info/sites/default/files/gtfs/gtfs_stm.zip)
 
-Within `gtfs_stm.zip` lies `stops.txt`, a file which contains the location data for the STM's metro and bus stops.
+Within `gtfs_stm.zip`, `stops.txt` holds the location data for the STM's metro and bus stops.
 
 </details>
 
@@ -156,7 +163,7 @@ Taken from the Montreal City's open data portal ([donnees.montreal.ca/fr/dataset
 
 <details>
 
-Data available as CSV, JSON and SHP files; we'll be using the JSON `espace_vert.json` as it doesn't require extra processing.
+Available as CSV, JSON and SHP; the JSON `espace_vert.json` is used, as it needs no extra processing.
 
 | Type | URL |
 | --- | --- |
@@ -209,7 +216,7 @@ Taken from OpenStreetMap using the Overpass Turbo API ([overpass-turbo.eu/](http
 
 <details>
 
-Fetches all `supermarkets`, `convenience stores`, `frozen food` stores, and `greengrocers` within what OSM identifies as Montreal.
+All supermarkets, convenience stores, frozen food stores, and greengrocers within what OSM identifies as Montreal.
 
 ```
 /*

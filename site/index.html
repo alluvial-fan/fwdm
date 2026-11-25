@@ -3,96 +3,60 @@
 <head>
   <meta charset='utf-8'>
   <meta name='viewport' content='width=device-width, initial-scale=1'>
-  <!-- The browser's own chrome takes the window's colour, so a phone's address bar and
-       the page's header read as one surface rather than two. It is the column's sage,
-       not white: a white address bar over a sage page is the brightest edge on the
-       screen. -->
+  <!-- The phone's address bar takes the page colour, so bar and header read as one. -->
   <meta name='theme-color' content='#BFC2B4'>
   <title>Montreal Feature Walking Distance Map</title>
-  <!-- What the page is, for a search result or a link preview: the one sentence
-       that is read where the page itself is not. Kept under 160 characters,
-       because past that a result is cut off mid-word. -->
   <meta name='description' content='Walk times from every Montreal street corner to green space and metro entrances, with filters by park kind, size and entrance type.'>
   <link rel='icon' type='image/svg+xml' href='favicon.svg'>
-  <!-- The tiles are not asked for until app.js has made the map, so the name
-       lookup and the handshake with the tile server are paid after the last of
-       the page's own files. Done here, in the head, they are paid while the
-       stylesheets are still arriving. Leaflet itself needs none: it is named in
-       the first line of the body, where a browser finds it before it draws
-       anything. -->
+  <!-- Tiles and fonts are asked for as early as possible; the page works without either. -->
   <link rel='preconnect' href='https://tile.openstreetmap.org'>
+  <link rel='preconnect' href='https://fonts.googleapis.com'>
+  <link rel='preconnect' href='https://fonts.gstatic.com' crossorigin>
+  <link rel='stylesheet' href='https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap'>
   <link rel='stylesheet' href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'>
-  <!-- The page's look is site/style.css; this file is the page's shape. -->
   <link rel='stylesheet' href='style.css'>
 </head>
 <body>
   <div class='page'>
-    <!-- The bar across the top: the page's name, the button that folds the column
-         away on a phone, and at its far end what the page is doing and where it
-         comes from - the load status, whose tooltip carries the counts, and the
-         link to the source. -->
+    <!-- The bar: title, the phone fold, the load status, the source link. -->
     <header class='bar'>
       <h1>Walking distance to Montreal's parks and metro stations</h1>
-      <!-- On a phone the column stands on top of the map and takes 45% of the
-           window, so it folds away: this is the one thing that brings it back,
-           and aria-expanded says which way it is. style.css draws it at no other
-           width, where the column has a place of its own. -->
+      <!-- On a phone the column stands on the map, so it folds away; this brings it back. -->
       <button id='panel-toggle' type='button' aria-expanded='true'
               aria-controls='panel'>Toggle filters</button>
-      <!-- What the page is doing, said aloud as it changes: a page that has
-           stopped loading has to say so where it is not being looked at. -->
+      <!-- What the page is doing, said aloud as it changes. -->
       <p id='status' aria-live='polite'>Loading data...</p>
-      <!-- The source, as its mark alone. The link is labelled here because
-           nothing in it is text, and the mark is drawn in the bar's own colour
-           by style.css rather than carrying a fill of its own. -->
+      <!-- The source, as its GitHub mark. -->
       <a class='repo' href='https://github.com/alluvial-fan/fwdm' target='_blank'
          rel='noopener' aria-label='Source code on GitHub'
          title='Source code on GitHub'>
         <svg viewBox='0 0 16 16' aria-hidden='true' focusable='false'><path d='M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z'></path></svg>
       </a>
     </header>
-    <!-- The column down the left of the map: the story, the two filters, the
-         legend and the caveats. The bar above it carries the title, the status
-         and the link to the source, and the map takes whatever of the window is
-         left. It is the page's main landmark rather than an aside, because this
-         is where the page asks its questions and writes its answers, and the map
-         shows what it was asked. The id is what the fold's aria-controls names. -->
+    <!-- The column: story, filters, legend, caveats; the map takes the rest. -->
     <main class='panel' id='panel'>
-      <!-- The story: why the tool exists and the two things it does, so a stranger
-           knows what the map is for before touching a filter. The first sentence is
-           the project's own, and the second names both halves of the page - the
-           look-up and the walk-time map - in the order the column holds them. -->
+      <!-- Why the tool exists and what it does. -->
       <section id='story'>
-        <p>While we don't pick where we're born, we later in life get to pick where we'll live; this tool aims to make that process easier.</p>
-        <p>Type an address or pick a point on the map to see its closest green spaces and metro stations, or set a walking time for either and colour every street corner by how close it is.</p>
+        <p>We don't pick where we're born, but we do pick where we live. This map makes that choice easier.</p>
+        <p>Look up an address or click the map to see the nearest parks and metro stations, or set a walking time and see how far every street corner is from what you choose.</p>
       </section>
 
-      <!-- The address lookup: the one question this page cannot answer from a file,
-           because the answer depends on what the reader types. A street number and a
-           street, or a point on the map, and the page searches the street network
-           itself for the nearest three green spaces and two stations, drawing the way
-           it found to each. It sits above the filters because it is the other way to
-           ask the same kind of question, and the two take turns rather than sharing
-           the map.
-           The two ways in are not the same kind of act. Words are typed and then
-           submitted, so the button in the row submits them; a point on the map has to
-           be aimed at, and a click meant for nothing would still take the filters off
-           the map - so the map is armed by a button of its own first, and the click
-           that answers puts the arm down. The line under the button stands empty: what
-           the box wants is said by the sentence above it and by the field's own
-           placeholder, so a standing instruction would be read once and then sit in the
-           way of the answer. What it still carries is a live region of its own, which
-           speaks one line while the map is armed: arming the map is announced there
-           rather than in the status line, which is the bar's report on the files and
-           nothing else. -->
-      <!-- The first of the page's two ways to colour the map: an address, and the five
-           walks from it. A panel, and named the way the panel below it is named, because
-           the two are alternatives rather than two halves of one form - what says so is
-           the "or" between them and the fact that they are built alike.
-           The word at the end of the name says which panel the map is showing. It is in
-           the markup whichever one that is and only its text changes, so a reader never
-           watches anything appear: app.js's showMode() keeps the pair of words and the
-           rail down the live panel's edge in step with the map. -->
+      <!-- One question at a time: a point, or the whole city. -->
+      <div class='scope' id='scope' role='radiogroup' aria-labelledby='scope-head'>
+        <p class='scope-head' id='scope-head'>Ask about</p>
+        <label class='way'>
+          <input type='radio' name='scope' id='scope-here' value='here' checked>
+          <span class='way-name'>A point</span>
+          <span class='way-say'>an address, or a spot picked on the map</span>
+        </label>
+        <label class='way'>
+          <input type='radio' name='scope' id='scope-city' value='city'>
+          <span class='way-name'>The whole city</span>
+          <span class='way-say'>a walking time for every corner</span>
+        </label>
+      </div>
+
+      <!-- An address, or a point picked on the map, and the walks from it. -->
       <section class='mode' id='lookup' aria-labelledby='lookup-head'>
         <p class='mode-head'>
           <svg class='mark' viewBox='0 0 16 16' aria-hidden='true' focusable='false'>
@@ -104,13 +68,26 @@
           <span class='title' id='lookup-head'>Address lookup</span>
           <span class='state' id='address-state'>no answer yet</span>
         </p>
-        <!-- The field is a combobox over the list under it: the names the file holds
-             that answer to what has been typed are offered as words, so a reader can
-             take the city's spelling (5e Avenue, not 5th) instead of being refused for
-             not knowing it. The list is a listbox the field points at, empty and hidden
-             until there is something to offer; app.js's wireSuggestions() owns both
-             ends of it, and the arrow keys and Enter choose from it without the focus
-             ever leaving the field. -->
+        <!-- How many of each kind an answer holds. -->
+        <p class='counts'>
+          Show
+          <label class='count'><select id='park-count'>
+            <option value='1'>1</option>
+            <option value='2'>2</option>
+            <option value='3' selected>3</option>
+            <option value='4'>4</option>
+            <option value='5'>5</option>
+          </select> green spaces</label>
+          and
+          <label class='count'><select id='metro-count'>
+            <option value='1'>1</option>
+            <option value='2' selected>2</option>
+            <option value='3'>3</option>
+            <option value='4'>4</option>
+            <option value='5'>5</option>
+          </select> stations</label>
+        </p>
+        <!-- The field is a combobox over the list under it, so the city's spelling is one press away. -->
         <form id='lookup-form'>
           <input id='lookup-text' type='text' autocomplete='off' spellcheck='false'
                  placeholder='4250 Rue Sherbrooke Est'
@@ -130,37 +107,12 @@
           </svg>
           Pick on map
         </button>
-        <!-- Empty on purpose, and not hidden: the line speaks only while the map is
-             armed, and a live region that is display:none is outside the accessibility
-             tree and announces nothing - so it stays in the page and in the flow, where
-             an empty line takes no height. Kept on one line, since a line break inside
-             the tag would be text. -->
+        <!-- Empty at rest; it speaks while the map is armed. -->
         <p class='hint' id='lookup-hint' aria-live='polite'></p>
         <div id='lookup-body'></div>
       </section>
 
-      <!-- The second of the two ways, and the one that colours every corner at once: a
-           panel built like the address's, with an "or" above it, so a reader who reads
-           nothing at all still sees two things to choose between rather than a list of
-           controls. Inside it the two filters are kept apart from each other. The first
-           asks whether there is a green space of a chosen kind and size within so many
-           minutes' walk of a corner, the second whether there is a metro entrance - or a
-           step-free one - within so many minutes'. Either can be asked alone, and the
-           two walks are never added up.
-           "Don't care" is the third state of each and the one both start in, so a
-           first visit opens with nothing asked and nothing drawn. A reload is the
-           other case: the browser can bring a choice back, and the page then draws
-           the question its menus hold rather than a blank map under a menu that says
-           otherwise. The button under the five menus puts every one of them back to
-           that third state in one press, since a reader who has set three of them has
-           no reason to work out which three before going back to the blank map.
-           Each menu is named twice over and neither name is wasted: the box is a
-           group labelled by its heading, so a reader hears "Green spaces" once on
-           stepping into it, and each menu then carries a visible label of its own -
-           Time, Type, Size - in the narrow column those labels share. A menu left to
-           itself reaches a screen reader as "combo box" with no question attached,
-           which is what the labels are for. -->
-      <p class='either'><span>or</span></p>
+      <!-- The second scope: the filters that colour every corner at once. -->
       <section class='mode' id='walk-panel' aria-labelledby='walk-head'>
         <p class='mode-head'>
           <svg class='mark' viewBox='0 0 16 16' aria-hidden='true' focusable='false'>
@@ -214,44 +166,57 @@
               <option value='stepfree'>Step-free only</option>
             </select>
           </section>
-          <!-- The one control in this panel that asks no question: a reader who has set
-               three of the five menus to get back to the blank map should not have to work
-               out which three, so one press puts every menu back to what it opens in. It is
-               typed as a button rather than as a submit, since there is nothing here to
-               submit and a submit inside the column would reload the page. -->
+          <!-- One press puts every menu back to n/a. -->
           <button id='walk-reset' type='button'>Reset filters</button>
         </div>
       </section>
-      <!-- What is left of the column is reference rather than a third thing to do, and
-           it is drawn that way: no card, a name a size smaller than a panel's, and no
-           control of its own. What app.js builds from the intersections file still comes
-           in the same order - the key that answers the filters, then the question they
-           ask - so the table keeps its size and place and only the words under it
-           change. The key stays a key whatever the map is showing: the dots are the
-           page's own vocabulary, and a reader who has just looked up an address still
-           needs to know what one is. -->
+      <!-- The shelf of questions this reader has asked before, kept in this browser by views.js. -->
+      <section class='mode' id='saved' aria-labelledby='saved-head'>
+        <p class='mode-head'>
+          <svg class='mark' viewBox='0 0 16 16' aria-hidden='true' focusable='false'>
+            <path d='M8 1.4l1.75 4.2 4.5.36-3.42 2.96 1.06 4.4L8 10.9l-3.89 2.42 1.06-4.4L1.75 5.96l4.5-.36z'
+                  fill='none' stroke='currentColor' stroke-width='1.2'
+                  stroke-linejoin='round'/>
+          </svg>
+          <span class='title' id='saved-head'>Saved views</span>
+          <span class='state' id='saved-state'>none saved</span>
+        </p>
+        <!-- Back, which view, forward. -->
+        <div id='saved-step'>
+          <button type='button' id='saved-prev' aria-label='Previous saved view'
+                  title='Previous saved view'>&lsaquo;</button>
+          <span id='saved-here'>nothing shown</span>
+          <button type='button' id='saved-next' aria-label='Next saved view'
+                  title='Next saved view'>&rsaquo;</button>
+        </div>
+        <!-- One row a view: the name shows it again, the cross forgets it. -->
+        <ul id='saved-list'></ul>
+        <p id='saved-say' aria-live='polite'></p>
+        <!-- Takes the question on the page and puts it on the shelf. -->
+        <button type='button' id='saved-save'>Save this view</button>
+      </section>
+      <!-- The key, then the question the map is answering. -->
       <section class='info' id='legend' aria-labelledby='legend-head'>
         <p class='info-head'><span class='title' id='legend-head'>Legend</span></p>
         <div id='legend-body'></div>
       </section>
-      <!-- The sources and the caveats, folded away under a summary line: the
-           long form of both is the README, which this points at. -->
+      <!-- The sources and caveats, folded away. -->
       <details id='notes'>
         <summary>Sources and caveats</summary>
-        <p><strong>Sources.</strong> Metro entrances from the <a href='https://www.stm.info/en/about/developers' target='_blank' rel='noopener'>STM</a>; <a href='https://donnees.montreal.ca/fr/dataset/grands-parcs-parcs-d-arrondissements-et-espaces-publics' target='_blank' rel='noopener'>parks</a>, <a href='https://donnees.montreal.ca/fr/dataset/limites-administratives-agglomeration' target='_blank' rel='noopener'>borough boundaries</a> and the <a href='https://donnees.montreal.ca/dataset/geobase' target='_blank' rel='noopener'>street network</a> (Géobase) from the Ville de Montréal open data portal; map tiles from OpenStreetMap. The field's suggestions are searched with <a href='https://fusejs.io/' target='_blank' rel='noopener'>Fuse.js</a> (Apache-2.0), vendored in <code>site/vendor</code>. Each file, with its version and its licence, is listed in the <a href='https://github.com/alluvial-fan/fwdm#readme' target='_blank' rel='noopener'>README</a>.</p>
-        <p><strong>Coverage.</strong> All 19 boroughs of the city are drawn; the 15 independent municipalities on the island are greyed out. Their corners are still measured, so a walk near the city edge is not cut short, but they cannot be clicked.</p>
-        <p><strong>Walk times.</strong> Corner to corner along the street network at 1.35 m/s (4.9 km/h), so they ignore shortcuts through parks, hills, construction and stop lights, and a metro walk ends at an entrance rather than a platform. A dot's size is the number of streets that meet at that corner.</p>
-        <p><strong>Address lookup.</strong> The same street file is searched in your browser, so a 13 MB file is fetched the first time you look up an address. An ordinal is read the way Montreal writes it, so <em>5e</em>, <em>5th</em> and a plain <em>5</em> name the same avenue. The names the field offers while you type come from a 108 KB list of them, fetched when you first type rather than with the page. A number or a street the file does not hold is refused, and a refusal offers the nearest names as buttons to take; a misspelling is checked against <a href='https://photon.komoot.io/' target='_blank' rel='noopener'>Photon</a> for its spelling only, and no position it returns is ever used.</p>
+        <p><strong>Sources.</strong> Metro entrances from the <a href='https://www.stm.info/en/about/developers' target='_blank' rel='noopener'>STM</a>; <a href='https://donnees.montreal.ca/fr/dataset/grands-parcs-parcs-d-arrondissements-et-espaces-publics' target='_blank' rel='noopener'>parks</a>, <a href='https://donnees.montreal.ca/fr/dataset/limites-administratives-agglomeration' target='_blank' rel='noopener'>borough boundaries</a> and the <a href='https://donnees.montreal.ca/dataset/geobase' target='_blank' rel='noopener'>street network</a> (Géobase) from the Ville de Montréal open data portal; map tiles from OpenStreetMap. Street-name suggestions use <a href='https://fusejs.io/' target='_blank' rel='noopener'>Fuse.js</a> (Apache-2.0), vendored in <code>site/vendor</code>. Versions and licences are in the <a href='https://github.com/alluvial-fan/fwdm#readme' target='_blank' rel='noopener'>README</a>.</p>
+        <p><strong>Coverage.</strong> The 19 boroughs are drawn; the 15 independent municipalities on the island are greyed out and cannot be clicked.</p>
+        <p><strong>Walk times.</strong> Along streets at 1.35 m/s (4.9 km/h). Shortcuts through parks, hills, construction and stop lights are not counted, and a metro walk ends at the entrance, not the platform. A dot's size is the number of streets at the corner.</p>
+        <p><strong>Address lookup.</strong> Searched in your browser, so the 13 MB street file downloads the first time you look up an address. <em>5e</em>, <em>5th</em> and plain <em>5</em> all name the same avenue. A street or number the file does not hold is refused, with the nearest names offered; a misspelling is checked with <a href='https://photon.komoot.io/' target='_blank' rel='noopener'>Photon</a> for its spelling only.</p>
       </details>
     </main>
     <div id='map'></div>
   </div>
   <script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script>
-  <!-- The field's own search, vendored rather than fetched from a CDN so that the
-       page, its checks under node, and a copy opened from a folder all work offline:
-       5 KB gzipped, Apache-2.0, no dependencies. It is loaded before app.js, which
-       builds the search on the first press into the field. -->
+  <!-- Fuse, vendored so the page and its checks work offline. -->
   <script src='vendor/fuse.min.js'></script>
   <script src='app.js'></script>
+  <!-- views.js: the saved views, after app.js declares the three functions it needs. -->
+  <script src='views.js'></script>
+  <script>addViews({ capture: captureView, name: viewName, apply: applyView });</script>
 </body>
 </html>
