@@ -1,5 +1,47 @@
 
 let map = null;
+let readyResolve = null;
+
+// Tell anyone waiting that the page has finished opening.
+function markReady() {
+  page.opened = true;
+  if (readyResolve) { readyResolve(); readyResolve = null; }
+}
+
+// The controls that mean nothing until the data has landed.
+const NEEDS_DATA = ['scope-here', 'scope-city', 'park-count', 'metro-count',
+  'lookup-text', 'lookup-go', 'lookup-arm', 'walk-reset', 'park-minutes',
+  'park-kind', 'park-band', 'metro-minutes', 'metro-kind', 'saved-save',
+  'saved-share'];
+
+// Mark the column busy, and take the data-less controls out of reach.
+function lockControls() {
+  if (typeof document === 'undefined') { return; }
+  NEEDS_DATA.forEach(function (id) {
+    const control = document.getElementById(id);
+    if (control) { control.disabled = true; }
+  });
+  setBusy(true);
+}
+
+// Let the reader use the controls, once the data is in.
+function enableControls() {
+  if (typeof document === 'undefined') { return; }
+  NEEDS_DATA.forEach(function (id) {
+    const control = document.getElementById(id);
+    if (control) { control.disabled = false; }
+  });
+  setBusy(false);
+}
+
+// Say on the column whether it is still opening.
+function setBusy(busy) {
+  if (typeof document === 'undefined') { return; }
+  const panel = document.getElementById('panel');
+  if (!panel) { return; }
+  if (busy) { panel.setAttribute('aria-busy', 'true'); }
+  else { panel.removeAttribute('aria-busy'); }
+}
 
 // Make the map and put the OpenStreetMap tiles on it.
 function buildMap() {
@@ -25,6 +67,7 @@ function wirePanelToggle() {
   function fold(want) {
     document.body.classList.toggle('folded', want);
     button.setAttribute('aria-expanded', want ? 'false' : 'true');
+    button.textContent = want ? 'Show panel' : 'Hide panel';
     measure();
   }
 
@@ -54,7 +97,10 @@ function showPanel() {
   }
   document.body.classList.remove('folded');
   const button = document.getElementById('panel-toggle');
-  if (button) { button.setAttribute('aria-expanded', 'true'); }
+  if (button) {
+    button.setAttribute('aria-expanded', 'true');
+    button.textContent = 'Hide panel';
+  }
   if (map) { map.invalidateSize(); }
 }
 
@@ -78,7 +124,18 @@ function wireScope() {
     const radio = document.getElementById(way[0]);
     if (!radio) { return; }
     radio.addEventListener('change', function () {
-      if (radio.checked) { setScope(way[1]); }
+      if (!radio.checked) { return; }
+      page.viewToken += 1;
+      armOff();
+      setScope(way[1]);
+      if (way[1] === 'here') {
+        clearCityDraw();
+        clearPointAnswer();
+      } else if (map && page.lookupGroup) {
+        clearPointAnswer('Nothing is shown: set a filter or ask about an address.');
+        afterChange();
+      }
+      syncUrl();
     });
   });
   setScope(page.scope);
@@ -199,7 +256,10 @@ function focusBounds(windows) {
 
 // Build the page: the map, the files, the layers, the controls.
 function start() {
+  lockControls();
   buildMap();
+  page.opened = false;
+  page.ready = new Promise(function (resolve) { readyResolve = resolve; });
   wirePanelToggle();
   wireScope();
   wireCounts();
@@ -279,6 +339,26 @@ function start() {
       page.lookupGroup = L.layerGroup().addTo(map);
       wireFilters();
       wireLookup();
+      wireShare();
+      const opening = viewFromUrl();
+      if (opening) {
+        Promise.resolve().then(function () { return applyView(opening); })
+          .then(function (said) {
+            page.urlLive = true;
+            if (said === 'answered' || said === 'filtered' || said === 'empty' ||
+                said === 'superseded') {
+              syncUrl();
+            }
+          })
+          .catch(function (error) {
+            page.urlLive = true;
+            console.error(error);
+          });
+      } else {
+        page.urlLive = true;
+      }
+      enableControls();
+      markReady();
     })
     .catch(function (err) {
       const status = document.getElementById('status');
@@ -286,6 +366,8 @@ function start() {
       status.title = err.message;
       status.classList.add('failed');
       console.error(err);
+      setBusy(false);
+      markReady();
     });
 }
 
@@ -328,7 +410,8 @@ const page = { dots: null, metro: null, parks: null,
                metros: null, walkGroup: null, mask: null, graph: null,
                lookupGroup: null, rings: null, frame: null, answered: false,
                cleared: false, arming: false, drawToken: 0,
-               scope: 'here', counts: null, last: null,
+               scope: 'here', counts: null, last: null, ready: null,
+               opened: false, urlLive: false, viewToken: 0,
                names: null, index: null, fuse: null, offers: null,
                picks: [], at: -1, typing: null, offerToken: 0 };
 
@@ -637,6 +720,42 @@ function drawDots(wanted, counts, token, finished) {
   slice();
 }
 
+// Take the city's dots off the map, and stop any draw still in flight.
+function clearCityDraw() {
+  page.drawToken += 1;
+  walk.asked = {};
+  if (page.walkGroup) { page.walkGroup.clearLayers(); }
+  if (map && typeof map.closePopup === 'function') { map.closePopup(); }
+  if (walk.corners && typeof document !== 'undefined' &&
+      document.getElementById('legend-body')) {
+    drawLegend(newCounts(), []);
+  }
+  showMode();
+}
+
+// Take the last point answer off the map and out of the panel.
+function clearPointAnswer(message) {
+  if (!page.answered && !page.last && !page.offers) { return false; }
+  if (typeof document === 'undefined') {
+    page.answered = false;
+    page.last = null;
+    page.offers = null;
+    if (page.lookupGroup) { page.lookupGroup.clearLayers(); }
+    return true;
+  }
+  if (!document.getElementById('lookup-body')) {
+    page.answered = false;
+    page.last = null;
+    page.offers = null;
+    if (page.lookupGroup) { page.lookupGroup.clearLayers(); }
+    showMode();
+    return true;
+  }
+  sayLookup(message ||
+    'Nothing is shown: ask about an address or pick a spot on the map.');
+  return true;
+}
+
 // --- What is always on the map --------------------------------------------
 // Everything a filter changes goes through here.
 function redraw() {
@@ -718,6 +837,13 @@ function drawLegend(counts, wanted) {
 
 // The question the map is answering, in words.
 function questionText(wanted) {
+  if (page.answered) {
+    return 'The map is showing the walks from the point you asked about.';
+  }
+  if (page.scope === 'here') {
+    return 'Ask about an address, or press Pick on map and click a spot, to ' +
+      'see its walks.';
+  }
   if (!wanted.length) {
     return 'Set a walking time above to colour the map.';
   }
@@ -837,24 +963,29 @@ function wireFilters() {
   ['park-minutes', 'park-kind', 'park-band', 'metro-minutes', 'metro-kind']
     .forEach(function (id) {
       document.getElementById(id).addEventListener('change', function () {
+        page.viewToken += 1;
         setScope('city');
         afterChange();
       });
     });
   const reset = document.getElementById('walk-reset');
   if (reset) {
-    reset.addEventListener('click', function () { resetFilters(); });
+    reset.addEventListener('click', function () {
+      page.viewToken += 1;
+      resetFilters();
+    });
   }
   if (Object.keys(askFilters()).length) { setScope('city'); }
   if (document.readyState === 'complete') {
-    afterChange();
+    afterChange(true);
   } else {
-    window.addEventListener('load', afterChange, { once: true });
+    window.addEventListener('load', function () { afterChange(true); }, { once: true });
   }
 }
 
-// A filter changed: read the menus and redraw.
-function afterChange() {
+// A filter changed: read the menus and redraw. The first, automatic read
+// leaves the address bar alone; a reader's change writes the view into it.
+function afterChange(initial) {
   try {
     armOff();
     walk.asked = askFilters();
@@ -866,6 +997,7 @@ function afterChange() {
         'or ask about an address.');
     }
     redraw();
+    if (!initial) { syncUrl(); }
   } catch (error) {
     walk.asked = {};
     redraw();
@@ -1446,16 +1578,43 @@ function countAsked(id, fallback) {
 }
 
 // --- The lookup on the page -----------------------------------------------
-const LOOKUP_STYLE = {
-  park: { color: WALK_RAMPS.park[0], weight: 3.5, opacity: 0.95 },
-  metro: { color: WALK_RAMPS.metro[0], weight: 3.5, opacity: 0.95 }
-};
-const LOOKUP_CASING = { color: '#FFFFFF', weight: 8, opacity: 0.75,
-                        interactive: false };
+// Five route colours and five dash patterns: enough for the five walks an
+// answer holds by default, and still distinguishable when a reader asks for
+// the full five of each kind.
+const LOOKUP_ROUTE_STYLES = [
+  { color: '#1565C0', dashArray: '10 5' },
+  { color: '#C62828', dashArray: '6 4' },
+  { color: '#00838F', dashArray: '2 4' },
+  { color: '#6A1B9A', dashArray: '12 5' },
+  { color: '#EF6C00', dashArray: '4 6' }
+];
+const LOOKUP_ROUTE_WEIGHT = 4;
+const LOOKUP_ROUTE_OPACITY = 0.9;
+
+// One route's pen. Routes beyond the first five reuse the colours with a
+// different dash, so no two lines are drawn the same way.
+function lookupRouteStyle(index) {
+  const at = Math.abs(Math.floor(index)) || 0;
+  const base = LOOKUP_ROUTE_STYLES[at % LOOKUP_ROUTE_STYLES.length];
+  const turn = Math.floor(at / LOOKUP_ROUTE_STYLES.length);
+  return {
+    color: base.color,
+    weight: LOOKUP_ROUTE_WEIGHT,
+    opacity: LOOKUP_ROUTE_OPACITY,
+    lineCap: 'round',
+    dashArray: turn === 0 ? base.dashArray
+      : turn % 2 ? '1 5' : '14 6'
+  };
+}
+
 const LOOKUP_HALO = { radius: 17, stroke: false, fillColor: '#1F2D5A',
                       fillOpacity: 0.16 };
 const LOOKUP_START = { radius: 7, color: '#ffffff', weight: 2.5,
                        fillColor: '#1F2D5A', fillOpacity: 1 };
+const LOOKUP_PARK_END = { radius: 5, color: '#1B5E20', weight: 2,
+                          fillColor: '#66BB6A', fillOpacity: 1 };
+const LOOKUP_ENTRANCE = { radius: 6.5, color: '#4A4A4A', weight: 2,
+                          fillColor: '#FFFFFF', fillOpacity: 1 };
 const LOOKUP_PARK = { color: '#0B3D0F', weight: 3, opacity: 0.95,
                       fillColor: '#A5D6A7', fillOpacity: 0.45 };
 const LOOKUP_PARK_HALO = { color: '#FFFFFF', weight: 8, opacity: 0.8,
@@ -1648,11 +1807,12 @@ function wireCounts() {
     const menu = document.getElementById(id);
     if (!menu) { return; }
     menu.addEventListener('change', function () {
+      page.viewToken += 1;
       readCounts();
       const last = page.last;
-      if (!last || !page.graph) { return; }
+      if (!last || !page.graph) { syncUrl(); return; }
       const found = lookupAt(page.graph, last.point);
-      if (found.kind !== 'found') { return; }
+      if (found.kind !== 'found') { syncUrl(); return; }
       drawLookup(last.point, found, last.label, last.how);
     });
   });
@@ -1877,6 +2037,7 @@ const LOOKUP_NOTE = {
 
 // Answer a line of text from the box.
 function lookupTyped(text) {
+  const token = page.viewToken += 1;
   const typed = String(text === undefined || text === null ? '' : text).trim();
   if (!typed) {
     return sayLookup('Type a street number and a street, as in 4250 Rue ' +
@@ -1884,6 +2045,7 @@ function lookupTyped(text) {
   }
   waitForGraph();
   loadGraph().then(function (graph) {
+    if (token !== page.viewToken) { return; }
     const placed = addressPoint(graph, typed);
     if (placed.kind !== 'no-street' || !PHOTON_ASSIST) {
       return showPlaced(graph, placed, typed, false);
@@ -1893,9 +2055,12 @@ function lookupTyped(text) {
     sayLookup('No street by that name in the file: checking Photon for the ' +
       'Montreal spelling.');
     return reSpell(graph, split).then(function (again) {
+      if (token !== page.viewToken) { return; }
       showPlaced(graph, again || placed, typed, true);
     });
-  }).catch(reportFailure);
+  }).catch(function (error) {
+    if (token === page.viewToken) { reportFailure(error); }
+  });
 }
 
 // What one placed address means for the page.
@@ -1936,12 +2101,14 @@ function showPlaced(graph, placed, typed, asked) {
 
 // Answer a click on the map.
 function lookupPoint(lat, lng) {
+  const token = page.viewToken += 1;
   if (!inDrawn(lat, lng)) {
     return sayLookup('That spot is outside the 19 boroughs this map covers, so ' +
       'the page measures nothing there.');
   }
   waitForGraph();
   loadGraph().then(function (graph) {
+    if (token !== page.viewToken) { return; }
     readCounts();
     const found = lookupAt(graph, [lng, lat]);
     if (found.kind === 'no-street') {
@@ -1949,7 +2116,9 @@ function lookupPoint(lat, lng) {
         'there is nowhere to start walking from.');
     }
     drawLookup([lng, lat], found, 'The point you picked', null);
-  }).catch(reportFailure);
+  }).catch(function (error) {
+    if (token === page.viewToken) { reportFailure(error); }
+  });
 }
 
 // Say the street map is on its way.
@@ -1962,12 +2131,17 @@ function waitForGraph() {
 // Write the line under the field, clearing the last answer.
 function sayLookup(message, offers) {
   if (page.lookupGroup) { page.lookupGroup.clearLayers(); }
+  if (map && typeof map.closePopup === 'function') { map.closePopup(); }
   page.answered = false;
   page.last = null;
   page.offers = offers && offers.length ? offers : null;
   document.getElementById('lookup-body').innerHTML =
     '<p class="said">' + escapeHtml(message) + '</p>' + offerList(offers);
   showMode();
+  if (walk.corners && document.getElementById('legend-body')) {
+    drawLegend(newCounts(), Object.keys(walk.asked));
+  }
+  syncUrl();
 }
 
 // The buttons a refusal offers.
@@ -1998,6 +2172,7 @@ function drawLookup(point, found, label, how) {
   showPanel();
   setScope('here');
   const cleared = resetFilters();
+  clearCityDraw();
   page.lookupGroup.clearLayers();
   const at = [point[1], point[0]];
 
@@ -2006,41 +2181,46 @@ function drawLookup(point, found, label, how) {
   const walks = found.walks.slice().sort(function (one, other) {
     return one.seconds - other.seconds;
   });
+  const ends = [at];
 
-  walks.forEach(function (walk) {
+  walks.forEach(function (walk, index) {
     const line = [at].concat(walk.line.map(function (corner) {
       return [corner[1], corner[0]];
     }));
     const end = destinationPoint(walk);
-    if (end) { line.push(end); }
+    if (end) {
+      line.push(end);
+      ends.push(end);
+    }
+
+    if (walk.family === 'park') {
+      addParkOutline(walk.destination);
+    }
 
     const name = destinationName(walk.family, walk.destination);
-    page.lookupGroup.addLayer(L.polyline(line, LOOKUP_CASING));
-    const route = L.polyline(line, LOOKUP_STYLE[walk.family]);
+    const route = L.polyline(line, lookupRouteStyle(index));
     route.bindPopup('<strong>' + escapeHtml(name) + '</strong><br>' +
       escapeHtml(formatWalk(walk.seconds)) + ' on foot, ' + formatMetres(walk.metres) +
       '<br><span class="dim">' +
-      (walk.family === 'metro' ? 'Metro' : 'Green space') + '</span>');
+      (walk.family === 'metro' ? 'Metro entrance' : 'Green space') + '</span>');
     page.lookupGroup.addLayer(route);
 
     if (end) {
-      const mark = L.circleMarker(end, walk.family === 'metro' ? METRO_STYLE['1']
-        : { radius: 5, color: '#1B5E20', weight: 2, fillColor: '#66BB6A',
-            fillOpacity: 1 });
+      const mark = L.circleMarker(end, walk.family === 'metro' ? LOOKUP_ENTRANCE
+        : LOOKUP_PARK_END);
       mark.bindPopup('<strong>' + escapeHtml(name) + '</strong><br>' +
         escapeHtml(formatWalk(walk.seconds)) + ' on foot, ' +
-        formatMetres(walk.metres));
+        formatMetres(walk.metres) + '<br><span class="dim">' +
+        (walk.family === 'metro' ? 'Metro entrance' : 'Green space') + '</span>');
       mark.bindTooltip(name, { permanent: true, direction: 'right',
                                className: 'walk-tag' });
       page.lookupGroup.addLayer(mark);
     }
-    if (walk.family === 'park') {
-      addParkOutline(walk.destination);
-    }
   });
 
   const here = L.circleMarker(at, LOOKUP_START);
-  const note = LOOKUP_NOTE[how];
+  const note = typeof how === 'string' &&
+    Object.prototype.hasOwnProperty.call(LOOKUP_NOTE, how) ? LOOKUP_NOTE[how] : null;
   if (how) {
     here.bindPopup('<strong>' + escapeHtml(label) + '</strong>' +
       (note ? '<br><span class="dim">' + escapeHtml(note) + '</span>' : ''));
@@ -2049,10 +2229,6 @@ function drawLookup(point, found, label, how) {
                                      className: 'here-tag' });
   page.lookupGroup.addLayer(here);
 
-  const ends = walks.map(function (walk) {
-    const end = walk.line[walk.line.length - 1] || point;
-    return [end[1], end[0]];
-  }).concat([at]);
   const box = L.latLngBounds(ends);
   if (box.isValid()) {
     map.fitBounds(box, { padding: [LOOKUP_PAD, LOOKUP_PAD],
@@ -2070,6 +2246,8 @@ function drawLookup(point, found, label, how) {
       'would not be shown with the answer.</p>' : ''
   ].join('');
   showMode();
+  if (walk.corners) { drawLegend(newCounts(), []); }
+  syncUrl();
 }
 
 // Draw the park a walk ends in.
@@ -2093,9 +2271,30 @@ function destinationPoint(walk) {
   const feature = family && family.features[walk.destination];
   if (!feature) { return null; }
   if (walk.family === 'metro') {
-    return [feature.geometry.coordinates[1], feature.geometry.coordinates[0]];
+    return metroEntrance(feature, last) ||
+      [feature.geometry.coordinates[1], feature.geometry.coordinates[0]];
   }
   return nearestOnOutline(feature.geometry, last);
+}
+
+// The entrance of a station nearest the corner a walk reaches.
+function metroEntrance(station, corner) {
+  const parent = station.properties && station.properties.stop_id;
+  const features = page.metro && page.metro.features;
+  if (!parent || !features) { return null; }
+  let best = null;
+  features.forEach(function (feature) {
+    const props = feature.properties || {};
+    const point = feature.geometry && feature.geometry.coordinates;
+    if (props.location_type !== '2' || props.parent_station !== parent ||
+        !point) { return; }
+    const gap = Math.hypot((point[0] - corner[0]) * LON_METRES,
+                           (point[1] - corner[1]) * LAT_METRES);
+    if (!best || gap < best.gap) {
+      best = { gap: gap, point: [point[1], point[0]] };
+    }
+  });
+  return best ? best.point : null;
 }
 
 // The nearest point of a park's outline.
@@ -2171,19 +2370,213 @@ function missingWord(count, thing) {
 
 // --- Saved views ----------------------------------------------------------
 const VIEW_FILTERS = Object.keys(FILTER_NONE);
+const VIEW_PARAM = 'view';
+const VIEW_LIMIT = 4000;        // a view longer than this is not one this page wrote
+const VIEW_VERSION = 2;
+const VIEW_AT_LABEL = 240;      // an address longer than this is not one this page wrote
+const VIEW_FILTER_TEXT = 32;
+const VIEW_HOW_TEXT = 24;
+const VIEW_B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+const VIEW_B64_REV = {};
+for (let b64At = 0; b64At < VIEW_B64.length; b64At += 1) {
+  VIEW_B64_REV[VIEW_B64.charAt(b64At)] = b64At;
+}
+
+// UTF-8 bytes, and back, with a fallback for a browser without TextEncoder.
+function utf8Bytes(text) {
+  if (typeof TextEncoder === 'function') {
+    return new TextEncoder().encode(text);
+  }
+  const escaped = unescape(encodeURIComponent(text));
+  const bytes = new Uint8Array(escaped.length);
+  for (let at = 0; at < escaped.length; at += 1) {
+    bytes[at] = escaped.charCodeAt(at);
+  }
+  return bytes;
+}
+
+function utf8String(bytes) {
+  if (typeof TextDecoder === 'function') {
+    return new TextDecoder().decode(bytes);
+  }
+  let escaped = '';
+  for (let at = 0; at < bytes.length; at += 1) {
+    escaped += '%' + ('0' + bytes[at].toString(16)).slice(-2);
+  }
+  try {
+    return decodeURIComponent(escaped);
+  } catch (error) {
+    return null;
+  }
+}
+
+// A view as unpadded base64url, so it can sit in a query string without escapes.
+function encodeBase64Url(text) {
+  const bytes = utf8Bytes(text);
+  let out = '';
+  for (let at = 0; at < bytes.length; at += 3) {
+    const first = bytes[at];
+    const second = at + 1 < bytes.length ? bytes[at + 1] : 0;
+    const third = at + 2 < bytes.length ? bytes[at + 2] : 0;
+    out += VIEW_B64.charAt(first >> 2);
+    out += VIEW_B64.charAt(((first & 3) << 4) | (second >> 4));
+    if (at + 1 < bytes.length) {
+      out += VIEW_B64.charAt(((second & 15) << 2) | (third >> 6));
+    }
+    if (at + 2 < bytes.length) {
+      out += VIEW_B64.charAt(third & 63);
+    }
+  }
+  return out;
+}
+
+function decodeBase64Url(text) {
+  if (typeof text !== 'string' || !text || text.length % 4 === 1 ||
+      /[^A-Za-z0-9_-]/.test(text)) {
+    return null;
+  }
+  const bytes = [];
+  let buffer = 0;
+  let bits = 0;
+  for (let at = 0; at < text.length; at += 1) {
+    const value = VIEW_B64_REV[text.charAt(at)];
+    if (value === undefined) { return null; }
+    buffer = (buffer << 6) | value;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((buffer >> bits) & 0xff);
+      buffer &= (1 << bits) - 1;
+    }
+  }
+  return utf8String(new Uint8Array(bytes));
+}
+
+// A count between one and five, or the default.
+function packedCount(value, fallback) {
+  const number = Number(value);
+  return number >= 1 && number <= 5 && number % 1 === 0 ? number : fallback;
+}
+
+// A coordinate or a zoom, rounded to the precision the page can use.
+function packedNumber(value, scale) {
+  const step = scale || 1000000;
+  return Math.round(Number(value) * step) / step;
+}
+
+// The short wire form: [version, scope, counts, filters, point, camera].
+function packView(view) {
+  const counts = view && view.counts ? view.counts : {};
+  const filters = view && view.filters ? view.filters : {};
+  const at = view && view.at;
+  const camera = view && view.camera;
+  return [
+    VIEW_VERSION,
+    view && view.scope === 'city' ? 'city' : 'here',
+    [packedCount(counts.park, DESTINATION_PARKS),
+     packedCount(counts.metro, DESTINATION_STATIONS)],
+    VIEW_FILTERS.map(function (id) {
+      const value = filters[id];
+      return typeof value === 'string' && value
+        ? value.slice(0, VIEW_FILTER_TEXT) : FILTER_NONE[id];
+    }),
+    at && typeof at.lng === 'number' && typeof at.lat === 'number' &&
+      isFinite(at.lng) && isFinite(at.lat)
+      ? [packedNumber(at.lng), packedNumber(at.lat),
+         typeof at.label === 'string' ? at.label.slice(0, VIEW_AT_LABEL) : '',
+         typeof at.how === 'string' ? at.how.slice(0, VIEW_HOW_TEXT) : null]
+      : null,
+    camera && typeof camera.lat === 'number' && typeof camera.lng === 'number' &&
+      isFinite(camera.lat) && isFinite(camera.lng)
+      ? [packedNumber(camera.lat), packedNumber(camera.lng),
+         typeof camera.zoom === 'number' && isFinite(camera.zoom)
+           ? packedNumber(camera.zoom, 100) : null]
+      : null
+  ];
+}
+
+function unpackView(wire) {
+  if (!Array.isArray(wire) || wire[0] !== VIEW_VERSION || wire.length < 6) {
+    return null;
+  }
+  const scope = wire[1];
+  if (scope !== 'here' && scope !== 'city') { return null; }
+  const counts = Array.isArray(wire[2]) ? wire[2] : [];
+  const values = Array.isArray(wire[3]) ? wire[3] : [];
+  const filters = {};
+  VIEW_FILTERS.forEach(function (id, at) {
+    const value = values[at];
+    filters[id] = typeof value === 'string' && value
+      ? value.slice(0, VIEW_FILTER_TEXT) : FILTER_NONE[id];
+  });
+  return {
+    scope: scope,
+    counts: { park: packedCount(counts[0], DESTINATION_PARKS),
+              metro: packedCount(counts[1], DESTINATION_STATIONS) },
+    filters: filters,
+    at: unpackAt(wire[4]),
+    camera: unpackCamera(wire[5])
+  };
+}
+
+function unpackAt(wire) {
+  if (!Array.isArray(wire) || wire.length < 2) { return null; }
+  const lng = wire[0];
+  const lat = wire[1];
+  if (typeof lng !== 'number' || typeof lat !== 'number' ||
+      !isFinite(lng) || !isFinite(lat)) {
+    return null;
+  }
+  return {
+    lng: lng,
+    lat: lat,
+    label: typeof wire[2] === 'string'
+      ? wire[2].slice(0, VIEW_AT_LABEL) : '',
+    how: typeof wire[3] === 'string'
+      ? wire[3].slice(0, VIEW_HOW_TEXT) : null
+  };
+}
+
+function unpackCamera(wire) {
+  if (!Array.isArray(wire) || wire.length < 2) { return null; }
+  const lat = wire[0];
+  const lng = wire[1];
+  if (typeof lat !== 'number' || typeof lng !== 'number' ||
+      !isFinite(lat) || !isFinite(lng)) {
+    return null;
+  }
+  return { lat: lat, lng: lng,
+           zoom: typeof wire[2] === 'number' && isFinite(wire[2])
+             ? wire[2] : null };
+}
+
+function viewFromLegacy(text) {
+  const view = JSON.parse(text);
+  if (!view || typeof view !== 'object' || Array.isArray(view)) { return null; }
+  return view;
+}
+
+function viewFromToken(text) {
+  const json = decodeBase64Url(text);
+  return json ? unpackView(JSON.parse(json)) : null;
+}
 
 // What the page is showing, as a view.
 function captureView() {
+  const at = page.last ? { lng: page.last.point[0], lat: page.last.point[1],
+                           label: page.last.label, how: page.last.how } : null;
   const filters = {};
-  VIEW_FILTERS.forEach(function (id) { filters[id] = menuValue(id, FILTER_NONE[id]); });
+  VIEW_FILTERS.forEach(function (id) {
+    filters[id] = page.scope === 'city' || at
+      ? menuValue(id, FILTER_NONE[id]) : FILTER_NONE[id];
+  });
   const known = countsNow();
   return {
-    scope: page.scope,
+    scope: at ? 'here' : page.scope,
     counts: { park: countAsked('park-count', known.park),
               metro: countAsked('metro-count', known.metro) },
     filters: filters,
-    at: page.last ? { lng: page.last.point[0], lat: page.last.point[1],
-                      label: page.last.label, how: page.last.how } : null,
+    at: at,
     camera: cameraNow()
   };
 }
@@ -2201,6 +2594,125 @@ function cameraNow() {
   if (!map || typeof map.getCenter !== 'function') { return null; }
   const middle = map.getCenter();
   return { lat: middle.lat, lng: middle.lng, zoom: map.getZoom() };
+}
+
+// --- A view in the address bar --------------------------------------------
+// The view a page was opened with, if it holds one this page wrote. Links
+// from older copies carry raw JSON; new links carry the compact wire form.
+function viewFromUrl() {
+  if (typeof location === 'undefined' || !location.search) { return null; }
+  try {
+    const text = new URLSearchParams(location.search).get(VIEW_PARAM);
+    if (!text || text.length > VIEW_LIMIT) { return null; }
+    const view = text.charAt(0) === '{' ? viewFromLegacy(text) : viewFromToken(text);
+    if (!view || typeof view !== 'object' || Array.isArray(view)) { return null; }
+    if (view.scope !== 'here' && view.scope !== 'city') { return null; }
+    return view;
+  } catch (error) {
+    return null;
+  }
+}
+
+// A link to a view, leaving any other query part alone.
+function viewUrl(view) {
+  if (typeof location === 'undefined') { return ''; }
+  try {
+    const url = new URL(location.href);
+    const wire = packView(view || captureView());
+    url.searchParams.set(VIEW_PARAM, encodeBase64Url(JSON.stringify(wire)));
+    return url.toString();
+  } catch (error) {
+    return location.href || '';
+  }
+}
+
+// Keep the address bar on the view the page is showing.
+function syncUrl(view) {
+  if (!page.urlLive || typeof history === 'undefined' ||
+      typeof history.replaceState !== 'function' ||
+      typeof location === 'undefined') { return false; }
+  const link = viewUrl(view);
+  if (!link) { return false; }
+  try {
+    history.replaceState(null, '', link);
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+// Copy text without the clipboard API, for browsers that do not offer it.
+function legacyCopy(text) {
+  if (typeof document === 'undefined' || !document.createElement ||
+      !document.body) { return false; }
+  const field = document.createElement('textarea');
+  field.value = text;
+  field.setAttribute('readonly', '');
+  field.style.position = 'fixed';
+  field.style.top = '-1000px';
+  field.style.opacity = '0';
+  document.body.appendChild(field);
+  let copied = false;
+  try {
+    field.select();
+    if (field.setSelectionRange) { field.setSelectionRange(0, field.value.length); }
+    copied = document.execCommand('copy');
+  } catch (error) {
+    copied = false;
+  }
+  if (typeof field.remove === 'function') { field.remove(); }
+  else { document.body.removeChild(field); }
+  return copied;
+}
+
+// Write a line under the shelf.
+function sayShare(message) {
+  if (typeof document === 'undefined') { return; }
+  const says = document.getElementById('saved-say');
+  if (says) { says.textContent = message; }
+}
+
+// Put this view's link on the clipboard, or in the address bar.
+function shareView() {
+  const view = captureView();
+  const link = viewUrl(view);
+  syncUrl(view);
+
+  function finish(copied) {
+    if (typeof document !== 'undefined') {
+      const button = document.getElementById('saved-share');
+      if (button) {
+        button.textContent = copied ? 'Copied' : 'Share';
+        if (copied) {
+          setTimeout(function () {
+            if (button.textContent === 'Copied') { button.textContent = 'Share'; }
+          }, 1600);
+        }
+      }
+    }
+    sayShare(copied
+      ? 'Link copied. It opens this view.'
+      : 'The link is in the address bar; copy it from there.');
+    return copied;
+  }
+
+  if (!link) { return Promise.resolve(finish(false)); }
+  if (typeof navigator !== 'undefined' && navigator.clipboard &&
+      typeof navigator.clipboard.writeText === 'function') {
+    return navigator.clipboard.writeText(link).then(function () {
+      return finish(true);
+    }, function () {
+      return finish(legacyCopy(link));
+    });
+  }
+  return Promise.resolve(finish(legacyCopy(link)));
+}
+
+// Wire the Share button beside the shelf.
+function wireShare() {
+  const button = document.getElementById('saved-share');
+  if (!button) { return; }
+  button.addEventListener('click', function () { shareView(); });
 }
 
 const VIEW_KIND = { any: 'a green space', city: 'a city park',
@@ -2236,38 +2748,86 @@ function viewName(view) {
 // Put the page back into a view.
 function applyView(view) {
   if (!view || typeof view !== 'object') { return 'nothing'; }
+  const token = page.viewToken += 1;
+  const at = view.at &&
+    typeof view.at.lng === 'number' && typeof view.at.lat === 'number' &&
+    isFinite(view.at.lng) && isFinite(view.at.lat)
+    ? view.at : null;
   setScope(view.scope);
-  if (typeof document === 'undefined') { return view.at ? 'loading' : 'empty'; }
+  if (typeof document === 'undefined') { return at ? 'loading' : 'empty'; }
   const filters = view.filters || {};
-  VIEW_FILTERS.forEach(function (id) { setMenuValue(id, filters[id]); });
+  VIEW_FILTERS.forEach(function (id) {
+    setMenuValue(id, filters[id] === undefined ? FILTER_NONE[id] : filters[id]);
+  });
   const counts = view.counts || {};
   setMenuValue('park-count', counts.park);
   setMenuValue('metro-count', counts.metro);
   readCounts();
-  const at = view.at;
-  if (at && typeof at.lng === 'number' && typeof at.lat === 'number') {
-    setField(at.label);
-    if (!map) { return 'loading'; }
-    showPanel();
-    setScope('here');
-    return askSaved(at).then(function (said) {
+
+  if (view.scope === 'here') {
+    if (!at) {
+      clearPointAnswer();
+      clearCityDraw();
       putCamera(view.camera);
-      return said;
+      syncUrl();
+      return 'empty';
+    }
+    const label = typeof at.label === 'string' && at.label
+      ? at.label : 'A saved point';
+    setField(label);
+    return whenReady(function () {
+      if (token !== page.viewToken) { return 'superseded'; }
+      setScope('here');
+      clearCityDraw();
+      showPanel();
+      return askSaved({ lng: at.lng, lat: at.lat, label: label, how: at.how },
+                      token).then(function (said) {
+        if (said === 'answered') {
+          putCamera(view.camera);
+          syncUrl();
+        }
+        return said;
+      });
+    });
+  }
+
+  // A city view asked for before the data is in waits for it, then lands once.
+  if (!page.opened && page.ready && map && !page.lookupGroup) {
+    return page.ready.then(function () {
+      if (token !== page.viewToken) { return 'superseded'; }
+      return applyView(view);
     });
   }
   let asked = {};
   try { asked = askFilters(); } catch (error) { asked = {}; }
-  if (map) { afterChange(); }
+  if (!Object.keys(asked).length) {
+    clearPointAnswer('Nothing is shown: set a filter or ask about an address.');
+  }
+  if (map && page.lookupGroup) { afterChange(); }
   else { walk.asked = asked; }
   putCamera(view.camera);
+  syncUrl();
   return Object.keys(asked).length ? 'filtered' : 'empty';
 }
 
+// Run a view once the page has what it needs, or say it is still loading.
+function whenReady(run) {
+  if (map && page.lookupGroup) { return run(); }
+  if (!page.ready) { return 'loading'; }
+  return page.ready.then(function () {
+    if (!map || !page.lookupGroup) { return 'loading'; }
+    return run();
+  });
+}
+
 // The saved point, asked again.
-function askSaved(at) {
+function askSaved(at, token) {
   const point = [at.lng, at.lat];
   waitForGraph();
   return loadGraph().then(function (graph) {
+    if (token !== undefined && token !== page.viewToken) {
+      return 'superseded';
+    }
     const found = lookupAt(graph, point);
     if (found.kind !== 'found') {
       sayLookup('No street within ' + SNAP_METRES + ' m of that saved point any ' +
@@ -2310,7 +2870,9 @@ function putCamera(camera) {
   const lat = Number(camera.lat);
   const lng = Number(camera.lng);
   if (!isFinite(lat) || !isFinite(lng)) { return false; }
-  const zoom = Number(camera.zoom);
+  const asked = camera.zoom !== null && camera.zoom !== undefined &&
+    camera.zoom !== '';
+  const zoom = asked ? Number(camera.zoom) : NaN;
   map.setView([lat, lng], isFinite(zoom) ? zoom : map.getZoom());
   return true;
 }
@@ -2976,12 +3538,7 @@ async function checkWithoutBrowser() {
     const origin = [probe.placed.point[1], probe.placed.point[0]];
     drawLookup(probe.placed.point, probe.found, '1435 Rue Saint-Denis', 'exact');
 
-    const lines = drawn.filter(function (layer) {
-      return layer.kind === 'line' && layer.style.interactive !== false;
-    });
-    const casings = drawn.filter(function (layer) {
-      return layer.kind === 'line' && layer.style.interactive === false;
-    });
+    const lines = drawn.filter(function (layer) { return layer.kind === 'line'; });
     const dots = drawn.filter(function (layer) { return layer.kind === 'dot'; });
     check('the answer is drawn as one line per destination, from the address',
       lines.length === DESTINATION_PARKS + DESTINATION_STATIONS,
@@ -3002,6 +3559,39 @@ async function checkWithoutBrowser() {
         });
       }), lines.length + ' lines, ' + clickable.length + ' clickable dots of ' +
       dots.length + ' marks');
+
+    const metroRoutes = lines.filter(function (layer) {
+      return /Metro/.test(String(layer.popup));
+    });
+    const entrances = places.metro.filter(function (feature) {
+      return feature.properties.location_type === '2';
+    });
+    const stations = places.metro.filter(function (feature) {
+      return feature.properties.location_type === '1';
+    });
+    const metroMarks = dots.filter(function (dot) {
+      return dot.style === LOOKUP_ENTRANCE;
+    });
+    const endsAtEntrance = metroRoutes.length === DESTINATION_STATIONS
+      && metroMarks.length === metroRoutes.length
+      && metroRoutes.every(function (line) {
+        const station = stations.filter(function (feature) {
+          return String(line.popup).indexOf(
+            escapeHtml(feature.properties.popup_name)) >= 0;
+        })[0];
+        if (!station) { return false; }
+        const end = line.line[line.line.length - 1];
+        return entrances.some(function (feature) {
+          return feature.properties.parent_station ===
+              station.properties.stop_id
+            && Number(feature.geometry.coordinates[1]) === end[0]
+            && Number(feature.geometry.coordinates[0]) === end[1];
+        });
+      });
+    check('every metro walk ends at one of its station\'s entrances, with the ' +
+      'smaller entrance mark',
+      endsAtEntrance,
+      metroRoutes.length + ' metro routes, ' + metroMarks.length + ' entrance marks');
     check('the box under the field lists the same five walks, in two named groups, ' +
       'each with its time in bold and its metres after it',
       (box.innerHTML.match(/<li>/g) || []).length ===
@@ -3043,11 +3633,30 @@ async function checkWithoutBrowser() {
           && parkHaloes[at].pieces[0].popup === '';
       }), parkHaloes.length + ' haloes of ' + outlines.length + ' outlines');
 
-    check('every walk is drawn over a wider white casing, which starts with it',
-      casings.length === lines.length && casings.every(function (casing, at) {
-        return casing.style.weight > lines[at].style.weight
-          && casing.line[0][0] === origin[0] && casing.line[0][1] === origin[1];
-      }), casings.length + ' casings of ' + lines.length + ' walks');
+    check('every walk is drawn as one dashed line, with no wide white casing ' +
+      'covering the street names under it',
+      lines.length > 0
+      && drawn.every(function (layer) {
+        return layer.kind !== 'line' || layer.style.interactive !== false;
+      })
+      && lines.every(function (layer) {
+        return typeof layer.style.dashArray === 'string'
+          && layer.style.weight <= LOOKUP_ROUTE_WEIGHT + 0.5;
+      }),
+      drawn.filter(function (layer) {
+        return layer.kind === 'line' && layer.style.interactive === false;
+      }).length + ' casings, weights ' + lines.map(function (layer) {
+        return layer.style.weight;
+      }).join(', '));
+
+    check('the five walks wear five colours and five dash patterns of their own',
+      new Set(lines.map(function (layer) { return layer.style.color; })).size ===
+        lines.length
+      && new Set(lines.map(function (layer) { return layer.style.dashArray; })).size ===
+        lines.length,
+      lines.map(function (layer) {
+        return layer.style.color + ' ' + layer.style.dashArray;
+      }).join(' / '));
 
     check('every route opens a card naming its destination and its walk',
       lines.length > 0 && lines.every(function (route) {
@@ -3288,6 +3897,9 @@ async function checkWithoutBrowser() {
     ' choices');
 
   const style = fs.readFileSync(path.join(__dirname, 'style.css'), 'utf8');
+  const appSource = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const welcomeSource = fs.readFileSync(path.join(__dirname, 'welcome.js'), 'utf8');
+  const themeSource = fs.readFileSync(path.join(__dirname, 'theme.js'), 'utf8');
   check('the stylesheet shows the panel in scope and hides the other',
     /body\.scope-here #walk-panel\s*,[\s\S]{0,40}body\.scope-city #lookup\s*\{[^}]*display:\s*none;/.test(style)
     && style.indexOf('.either') < 0,
@@ -3338,7 +3950,7 @@ async function checkWithoutBrowser() {
   const savedTag = (markup.match(/<section[^>]*id='saved'[^>]*>/) || [])[0] || '';
   const shelfIds = ['saved-head', 'saved-state', 'saved-step', 'saved-prev',
                     'saved-here', 'saved-next', 'saved-list', 'saved-say',
-                    'saved-save'];
+                    'saved-save', 'saved-share'];
   check('the column has a shelf of saved views under both panels, above the legend',
     savedTag !== '' && /aria-labelledby='saved-head'/.test(savedTag)
     && shelfIds.every(function (id) { return markup.indexOf("id='" + id + "'") >= 0; })
@@ -3367,6 +3979,10 @@ async function checkWithoutBrowser() {
     && /version: 1/.test(viewsSource)
     && viewsSource.indexOf('innerHTML') < 0
     && /go\.textContent = nameOf\(view\)/.test(viewsSource)
+    && /go\.title = nameOf\(view\)/.test(viewsSource)
+    && /said === 'superseded'/.test(viewsSource)
+    && viewsSource.indexOf("id === 'scope-here'") < 0
+    && viewsSource.indexOf("id === 'scope-city'") < 0
     && /if \(!writeStore\(wanted\)\) \{[\s\S]{0,160}?return;/.test(viewsSource),
     viewsSource.length + ' bytes');
 
@@ -3385,6 +4001,9 @@ async function checkWithoutBrowser() {
     page.last = { point: [-73.6, 45.5], label: '4250 Rue Sherbrooke Est',
                   how: 'address' };
     const answered = captureView();
+    page.last = null;
+    page.scope = 'here';
+    const emptyHere = captureView();
     page.last = wasLast;
     page.scope = wasScope;
     page.counts = wasCounts;
@@ -3401,8 +4020,12 @@ async function checkWithoutBrowser() {
       && blank.at === null && blank.camera === null
       && !!answered.at && answered.at.lng === -73.6 && answered.at.lat === 45.5
       && answered.at.label === '4250 Rue Sherbrooke Est'
-      && answered.at.how === 'address',
-      JSON.stringify([blank, answered]));
+      && answered.at.how === 'address'
+      && emptyHere.scope === 'here' && emptyHere.at === null
+      && Object.keys(FILTER_NONE).every(function (id) {
+        return emptyHere.filters[id] === FILTER_NONE[id];
+      }),
+      JSON.stringify([blank, answered, emptyHere]));
   })();
 
   (function () {
@@ -3418,11 +4041,14 @@ async function checkWithoutBrowser() {
     };
     const wasCounts = page.counts;
     const wasLast = page.last;
+    const wasScope = page.scope;
     page.counts = null;
     page.last = null;
+    page.scope = 'city';
     const view = captureView();
     page.counts = wasCounts;
     page.last = wasLast;
+    page.scope = wasScope;
     global.document = realDocument;
     check('a view built from the page reads the menus the map was drawn from',
       view.filters['park-minutes'] === '15' && view.filters['park-kind'] === 'city'
@@ -3485,7 +4111,7 @@ async function checkWithoutBrowser() {
                    counts: menus['park-count'].value + '/' + menus['metro-count'].value,
                    scope: page.scope };
     const junk = applyView({
-      scope: 'here', counts: { park: 9, metro: 0 },
+      scope: 'city', counts: { park: 9, metro: 0 },
       filters: { 'park-minutes': '45', 'park-kind': 'nonsense' }, at: null
     });
     const kept = { minutes: menus['park-minutes'].value,
@@ -3494,6 +4120,7 @@ async function checkWithoutBrowser() {
                    scope: page.scope };
     const blank = applyView({ scope: 'here', counts: { park: 3, metro: 2 },
                               filters: FILTER_NONE, at: null });
+    const blankScope = page.scope;
     page.scope = wasScope;
     page.counts = wasCounts;
     walk.asked = wasAsked;
@@ -3505,9 +4132,9 @@ async function checkWithoutBrowser() {
       && back.entrance === 'stepfree' && back.counts === '4/5'
       && back.scope === 'city'
       && junk === 'filtered' && kept.minutes === '30' && kept.kind === 'borough'
-      && kept.counts === '4/5' && kept.scope === 'here'
-      && blank === 'empty',
-      JSON.stringify([said, back, junk, kept, blank]));
+      && kept.counts === '4/5' && kept.scope === 'city'
+      && blank === 'empty' && blankScope === 'here',
+      JSON.stringify([said, back, junk, kept, blank, blankScope]));
   })();
 
   (function () {
@@ -3529,12 +4156,327 @@ async function checkWithoutBrowser() {
       JSON.stringify([filters, point, moved]));
   })();
 
+  (function () {
+    const wasToken = page.viewToken;
+    const wasScope = page.scope;
+    page.viewToken = 5;
+    const said = applyView({ scope: 'city', counts: { park: 3, metro: 2 },
+                             filters: FILTER_NONE, at: null });
+    const moved = page.viewToken;
+    page.viewToken = wasToken;
+    page.scope = wasScope;
+    check('putting a view back takes a new token, so an older answer cannot land over it',
+      said === 'empty' && moved === 6, JSON.stringify([said, moved]));
+  })();
+
   check('the stylesheet draws the shelf, and neither scope can hide it',
     /#saved-step\s*\{/.test(style) && /#saved-save\s*\{/.test(style)
     && /\.saved-row\s*\{/.test(style) && /\.saved-drop\s*\{/.test(style)
     && /\.saved-go\s*\{/.test(style) && /#saved-say:empty\s*\{/.test(style)
     && !/body\.scope-[^{]*#saved/.test(style),
     (style.match(/body\.scope-[^{]*\{[^}]*\}/g) || []).join(' '));
+
+// --- Leaving the city, or the point, cleanly --------------------------------
+  (function () {
+    const realDocument = global.document;
+    const realGroup = page.walkGroup;
+    const realAsked = walk.asked;
+    const realToken = page.drawToken;
+    const realCorners = walk.corners;
+    const wasScope = page.scope;
+    const wasAnswered = page.answered;
+    let cleared = 0;
+    const legend = { innerHTML: '' };
+    page.walkGroup = { clearLayers: function () { cleared += 1; } };
+    page.drawToken = 41;
+    walk.asked = { park: {} };
+    walk.corners = [0];
+    page.scope = 'here';
+    page.answered = false;
+    global.document = {
+      getElementById: function (id) {
+        return id === 'legend-body' ? legend : null;
+      }
+    };
+    clearCityDraw();
+    const after = { token: page.drawToken, asked: Object.keys(walk.asked).length,
+                    legend: legend.innerHTML };
+    page.walkGroup = realGroup;
+    walk.asked = realAsked;
+    page.drawToken = realToken;
+    walk.corners = realCorners;
+    page.scope = wasScope;
+    page.answered = wasAnswered;
+    global.document = realDocument;
+    check('leaving the city clears its dots, stops a draw in flight, and says the map is empty',
+      cleared === 1 && after.token === 42 && after.asked === 0
+      && after.legend.indexOf('Ask about an address') >= 0,
+      cleared + ' layers cleared, token ' + after.token + ', ' + after.asked +
+      ' questions left');
+  })();
+
+  (function () {
+    const realDocument = global.document;
+    const realGroup = page.lookupGroup;
+    const wasAnswered = page.answered;
+    const wasLast = page.last;
+    const wasOffers = page.offers;
+    let cleared = 0;
+    page.lookupGroup = { clearLayers: function () { cleared += 1; } };
+    page.answered = true;
+    page.last = { point: [0, 0], label: 'a point', how: null };
+    page.offers = [{ label: 'a street' }];
+    global.document = { getElementById: function () { return null; } };
+    const did = clearPointAnswer();
+    const after = { answered: page.answered, last: page.last, offers: page.offers };
+    page.lookupGroup = realGroup;
+    page.answered = wasAnswered;
+    page.last = wasLast;
+    page.offers = wasOffers;
+    global.document = realDocument;
+    check('a point answer is taken off the map and out of the panel when the page leaves it',
+      did === true && after.answered === false && after.last === null
+      && after.offers === null && cleared === 1,
+      JSON.stringify(after));
+  })();
+
+  (function () {
+    const wasScope = page.scope;
+    const wasAnswered = page.answered;
+    page.answered = false;
+    page.scope = 'here';
+    const here = questionText([]);
+    page.scope = 'city';
+    const empty = questionText([]);
+    page.answered = true;
+    const point = questionText([]);
+    page.scope = wasScope;
+    page.answered = wasAnswered;
+    check('the key asks for a point in one scope, a time in the other, and says when a ' +
+      'point is shown',
+      here.indexOf('Pick on map') >= 0 && empty.indexOf('Set a walking time') >= 0
+      && point.indexOf('walks from the point') >= 0,
+      [here, empty, point].join(' | '));
+  })();
+
+  check('the phone fold button says Hide panel, and changes to Show panel when folded',
+    /aria-controls='panel'>Hide panel<\/button>/.test(markup)
+    && /button\.textContent = want \? 'Show panel' : 'Hide panel'/.test(appSource)
+    && /button\.textContent = 'Hide panel'/.test(appSource)
+    && markup.indexOf('Toggle filters') < 0);
+
+  check('the column starts busy, and the controls that need the data wait for it',
+    /<main class='panel' id='panel' aria-busy='true'>/.test(markup)
+    && /const NEEDS_DATA = \[[\s\S]*?'saved-share'\]/.test(appSource)
+    && /function enableControls\(\)/.test(appSource)
+    && /panel\.setAttribute\('aria-busy', 'true'\)/.test(appSource)
+    && /panel\.removeAttribute\('aria-busy'\)/.test(appSource)
+    && /#saved-share:disabled/.test(style));
+
+  (function () {
+    const realDocument = global.document;
+    const controls = {};
+    NEEDS_DATA.forEach(function (id) { controls[id] = { disabled: false }; });
+    const panel = { busy: null,
+      setAttribute: function (name, value) {
+        if (name === 'aria-busy') { panel.busy = value; }
+      },
+      removeAttribute: function (name) {
+        if (name === 'aria-busy') { panel.busy = null; }
+      } };
+    global.document = {
+      getElementById: function (id) {
+        return id === 'panel' ? panel : controls[id] || null;
+      }
+    };
+    lockControls();
+    const locked = NEEDS_DATA.every(function (id) {
+      return controls[id].disabled === true;
+    }) && panel.busy === 'true';
+    enableControls();
+    const opened = NEEDS_DATA.every(function (id) {
+      return controls[id].disabled === false;
+    }) && panel.busy === null;
+    global.document = realDocument;
+    check('the data-less controls are locked while the column is busy, and freed when it opens',
+      locked && opened, JSON.stringify({ locked: locked, opened: opened }));
+  })();
+
+  check('each panel has a real second-level heading, and the legend does too',
+    (markup.match(/<h2 class='mode-head'>/g) || []).length === 3
+    && !/<p class='mode-head'>/.test(markup)
+    && /<h2 class='info-head'>/.test(markup)
+    && /<h2 id='welcome-head'>/.test(markup));
+
+  check('the page has a welcome dialog, opened once and bringable back from the bar',
+    /<dialog id='welcome'[^>]*aria-labelledby='welcome-head'/.test(markup)
+    && /id='welcome-open'[^>]*aria-haspopup='dialog'/.test(markup)
+    && /id='welcome-start'/.test(markup)
+    && !/id='welcome-close'/.test(markup)
+    && !/welcome-close/.test(welcomeSource)
+    && !/#welcome-close/.test(style)
+    && markup.indexOf("src='welcome.js'") > markup.indexOf("src='app.js'")
+    && /addWelcome\(\)/.test(markup)
+    && /fwdm-welcome:1/.test(welcomeSource)
+    && /localStorage\.getItem\(KEY\) === 'seen'/.test(welcomeSource)
+    && /localStorage\.setItem\(KEY, 'seen'\)/.test(welcomeSource)
+    && /if \(!seen\(\)\) \{ open\(\); \}/.test(welcomeSource)
+    && /showModal/.test(welcomeSource)
+    && /#welcome::backdrop/.test(style));
+
+  check('control borders and placeholders have darker tokens, and the controls wear them',
+    /--line-control:\s*#666A5E;/.test(style)
+    && /--ink-placeholder:\s*#4F544C;/.test(style)
+    && /#lookup input::placeholder\s*\{[^}]*var\(--ink-placeholder\)/.test(style)
+    && /\.filter select\s*\{[^}]*var\(--line-control\)/.test(style)
+    && /#lookup input\s*\{[^}]*var\(--line-control\)/.test(style)
+    && /#saved-share\s*\{[^}]*var\(--line-control\)/.test(style)
+    && /\.filter select:hover\s*\{[^}]*var\(--ink-muted\)/.test(style)
+    && /#lookup input:hover\s*\{[^}]*var\(--ink-muted\)/.test(style));
+
+  check('an empty shelf is compact, and its Save and Share buttons stay',
+    /#saved\.empty #saved-step\s*\{\s*display:\s*none;/.test(style)
+    && /classList\.toggle\('empty', views\.length === 0\)/.test(viewsSource)
+    && /<div class='saved-actions'>/.test(markup)
+    && /id='saved-save'/.test(markup) && /id='saved-share'/.test(markup)
+    && /\.saved-actions\s*\{[^}]*display:\s*flex/.test(style));
+
+  check('the scope switch scrolls with the column instead of sticking over it',
+    !/position:\s*sticky/.test(style)
+    && !/#scope\s*\{[^}]*box-shadow:\s*0 4px 10px/.test(style));
+
+  (function () {
+    const realLocation = global.location;
+    const realHistory = global.history;
+    const wasLive = page.urlLive;
+    const sample = { scope: 'here', counts: { park: 4, metro: 5 },
+      filters: { 'park-minutes': '15', 'metro-minutes': '30',
+                 'park-kind': 'city', 'park-band': '1to5',
+                 'metro-kind': 'stepfree' },
+      at: { lng: -73.6, lat: 45.5,
+            label: '4250 Rue Sherbrooke Est, Montréal', how: 'exact' },
+      camera: { lat: 45.5, lng: -73.6, zoom: 12.5 } };
+    const legacy = JSON.stringify({ scope: 'city', counts: { park: 1, metro: 2 },
+      filters: { 'park-minutes': '5' }, at: null,
+      camera: { lat: 45.5, lng: -73.6, zoom: 11 } });
+    let written = null;
+    global.location = { href: 'https://example.test/map/?keep=1',
+                        search: '?keep=1' };
+    global.history = { replaceState: function (state, title, url) { written = url; } };
+    page.urlLive = true;
+    const link = viewUrl(sample);
+    const parsed = new URL(link);
+    const synced = syncUrl(sample);
+    const encoded = parsed.searchParams.get('view');
+    global.location = { href: 'https://example.test/map/',
+      search: '?view=' + encodeURIComponent(encoded || '') + '&keep=1' };
+    const read = viewFromUrl();
+    global.location = { href: 'https://example.test/map/',
+      search: '?view=' + encodeURIComponent(legacy) };
+    const readLegacy = viewFromUrl();
+    global.location = { href: 'https://example.test/map/',
+                        search: '?view=not-a-view' };
+    const bad = viewFromUrl();
+    global.location = { href: 'https://example.test/map/',
+      search: '?view=' + encodeURIComponent(JSON.stringify([2, 'city'])) };
+    const short = viewFromUrl();
+    const cityLink = viewUrl({ scope: 'city', counts: { park: 3, metro: 2 },
+      filters: {}, at: null, camera: { lat: 45.5, lng: -73.6, zoom: 12 } });
+    const cityToken = new URL(cityLink).searchParams.get('view');
+    global.location = { href: 'https://example.test/map/',
+      search: '?view=' + encodeURIComponent(cityToken || '') };
+    const readCity = viewFromUrl();
+    page.urlLive = wasLive;
+    global.location = realLocation;
+    global.history = realHistory;
+    check('a view travels as a short URL-safe code, an older raw-JSON link ' +
+      'still opens, and a malformed one is refused',
+      !!encoded && /^[A-Za-z0-9_-]+$/.test(encoded)
+      && encoded.length < 320 && encoded.length < JSON.stringify(sample).length
+      && parsed.searchParams.get('keep') === '1'
+      && synced === true && written === link
+      && !!read && read.scope === 'here'
+      && read.counts.park === 4 && read.counts.metro === 5
+      && read.filters['park-minutes'] === '15'
+      && read.filters['metro-minutes'] === '30'
+      && read.filters['park-kind'] === 'city'
+      && read.filters['park-band'] === '1to5'
+      && read.filters['metro-kind'] === 'stepfree'
+      && read.at.label === sample.at.label && read.at.how === 'exact'
+      && read.at.lng === sample.at.lng && read.at.lat === sample.at.lat
+      && read.camera.zoom === 12.5
+      && !!readLegacy && readLegacy.scope === 'city'
+      && readLegacy.filters['park-minutes'] === '5'
+      && !!readCity && readCity.scope === 'city' && readCity.at === null
+      && readCity.counts.park === 3 && readCity.counts.metro === 2
+      && readCity.filters['park-minutes'] === 'none'
+      && !!cityToken && cityToken.length < 160
+      && bad === null && short === null,
+      encoded.length + ' characters against ' + JSON.stringify(sample).length +
+      ': ' + (encoded || 'no code') + ' / ' + (written || 'nothing written'));
+  })();
+
+  check('Share copies a link to the current view, with a clipboard fallback',
+    /function shareView\(\)/.test(appSource)
+    && /navigator\.clipboard\.writeText\(link\)/.test(appSource)
+    && /function legacyCopy\(text\)/.test(appSource)
+    && /document\.execCommand\('copy'\)/.test(appSource)
+    && /function wireShare\(\)/.test(appSource)
+    && /id='saved-share'/.test(markup)
+    && /id='saved-say'/.test(markup));
+
+  check('the first automatic redraw leaves the address bar alone',
+    /afterChange\(true\)/.test(appSource)
+    && /if \(!initial\) \{ syncUrl\(\); \}/.test(appSource));
+
+  (function () {
+    const realDocument = global.document;
+    const field = { value: '', style: {}, attrs: {},
+      setAttribute: function (name, value) { field.attrs[name] = value; },
+      select: function () {}, setSelectionRange: function () {},
+      remove: function () {} };
+    global.document = {
+      body: { appendChild: function () {}, removeChild: function () {} },
+      createElement: function () { return field; },
+      execCommand: function () { return true; }
+    };
+    const copied = legacyCopy('a link');
+    global.document = realDocument;
+    check('the clipboard fallback copies through a temporary field',
+      copied === true && field.value === 'a link' && field.attrs.readonly === '',
+      JSON.stringify([copied, field.value, field.attrs]));
+  })();
+
+  (function () {
+    const safe = (function () {
+      try {
+        return { view: viewFromUrl(), written: syncUrl() };
+      } catch (error) {
+        return error.message;
+      }
+    })();
+    check('the link helpers need no address bar, and throw nothing',
+      safe && safe.view === null && safe.written === false, JSON.stringify(safe));
+  })();
+
+  check('the page can wear a dark chrome, remembered in this browser, and leaves the map light',
+    /fwdm-theme/.test(themeSource)
+    && /data-theme/.test(themeSource)
+    && /localStorage\.getItem\(THEME_KEY\)/.test(themeSource)
+    && /localStorage\.setItem\(THEME_KEY, next\)/.test(themeSource)
+    && /<button id='theme-toggle'[^>]*aria-pressed='false'/.test(markup)
+    && /<button id='theme-toggle'[^>]*aria-label='Dark mode'/.test(markup)
+    && /<button id='theme-toggle'[\s\S]{0,240}<svg[\s\S]{0,240}M21 12\.79A9 9/.test(markup)
+    && markup.indexOf("id='theme-toggle'") < markup.indexOf("class='repo'")
+    && !/button\.textContent/.test(themeSource)
+    && /#theme-toggle svg\s*\{[^}]*fill:\s*currentColor;/.test(style)
+    && /#theme-toggle\[aria-pressed='true'\]/.test(style)
+    && markup.indexOf("src='theme.js'") < markup.indexOf("href='style.css'")
+    && /:root\[data-theme='dark'\]/.test(style)
+    && /--page:\s*#171B19;/.test(style)
+    && /#map\s*\{[^}]*background:\s*#E9EBEE;/.test(style)
+    && !/\[data-theme='dark'\][^{]*#map/.test(style)
+    && /addTheme\(\)/.test(markup));
 
 // --- The arm on the map ----------------------------------------------------
   const realMask = page.mask;

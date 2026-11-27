@@ -7,10 +7,13 @@
   --subtle-hover: #D3D6C8; 
   --line: #A7AA9C;         
   --line-strong: #909387;  
+  /* Control borders need 3:1 against the surfaces they sit on. */
+  --line-control: #666A5E;
   --popup: #E4E5DE;        
   --ink: #1D2320;          
   --ink-soft: #3F4641;     
   --ink-muted: #434A45;    
+  --ink-placeholder: #4F544C;
   --accent: #1E4494;       
   --accent-hover: #17367A; 
   --on-accent: #FFFFFF;    
@@ -24,6 +27,33 @@
   --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue',
           Arial, sans-serif;
 }
+
+/* Dark chrome, for the readers who ask for it. The map stays light: its
+   ramps and its outlines were tuned against a light basemap. */
+:root[data-theme='dark'] {
+  --page: #171B19;
+  --surface: #202622;
+  --subtle: #282E2A;
+  --subtle-hover: #323934;
+  --line: #3B423C;
+  --line-strong: #59615A;
+  --line-control: #8A938B;
+  --popup: #232925;
+  --ink: #F1F3EE;
+  --ink-soft: #D6DCD4;
+  --ink-muted: #BCC4BB;
+  --ink-placeholder: #AEB7AD;
+  --accent: #9CC0FF;
+  --accent-hover: #BAD4FF;
+  --on-accent: #101820;
+  --solid: #E9EDE6;
+  --solid-hover: #FFFFFF;
+  --on-solid: #14181D;
+  --danger: #FF9B90;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.35);
+  --shadow-float: 0 6px 20px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.35);
+}
+html[data-theme='dark'] { color-scheme: dark; }
 
 /* The layout: bar on top, column left, map filling the rest. */
 html, body { height: 100%; }
@@ -62,6 +92,57 @@ body { margin: 0; background: var(--page); color: var(--ink);
 
 #panel-toggle { display: none; }
 #panel-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* The welcome, brought back from the bar. */
+#welcome-open { display: inline-flex; align-items: center;
+                padding: 4px 10px; font: inherit; font-size: 12.5px;
+                cursor: pointer; color: var(--ink); background: var(--subtle);
+                border: 1px solid var(--line-control); border-radius: 5px; }
+#welcome-open:hover { background: var(--subtle-hover);
+                       border-color: var(--ink-muted); }
+#welcome-open:focus-visible { outline: 2px solid var(--accent);
+                              outline-offset: 2px; }
+
+/* The theme mark beside the source link; icon-only, like the GitHub mark. */
+#theme-toggle { display: inline-flex; align-items: center; justify-content: center;
+                padding: 1px; cursor: pointer; color: var(--ink-muted);
+                background: none; border: 0; border-radius: 3px; }
+#theme-toggle:hover, #theme-toggle:focus { color: var(--ink); }
+#theme-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#theme-toggle[aria-pressed='true'] { color: var(--accent); }
+#theme-toggle[aria-pressed='true']:hover { color: var(--accent-hover); }
+#theme-toggle svg { display: block; width: 18px; height: 18px; fill: currentColor; }
+
+/* The first-open welcome, as a dialog over the page. */
+#welcome { width: min(520px, calc(100vw - 32px)); max-height: 85vh; padding: 0;
+           overflow: auto; color: var(--ink); background: var(--surface);
+           border: 1px solid var(--line-strong); border-radius: 10px;
+           box-shadow: var(--shadow-float); }
+#welcome:not([open]) { display: none; }
+#welcome[open] { display: block; }
+#welcome::backdrop { background: rgb(20 24 29 / 0.45); }
+#welcome .welcome-card { padding: 22px 24px 20px; }
+#welcome .welcome-kicker { margin: 0 0 4px; font-size: 10.5px; font-weight: 600;
+                           letter-spacing: 0.07em; text-transform: uppercase;
+                           color: var(--ink-muted); }
+#welcome h2 { margin: 0 0 10px; font-size: 20px; font-weight: 700; line-height: 1.25;
+              letter-spacing: -0.01em; }
+#welcome .welcome-steps { display: flex; flex-direction: column; gap: 8px;
+                          margin: 0; padding-left: 20px; font-size: 13px;
+                          line-height: 1.5; color: var(--ink-soft); }
+#welcome .welcome-steps strong { color: var(--ink); }
+#welcome .welcome-note { margin: 14px 0 0; padding-top: 12px;
+                         border-top: 1px solid var(--line); font-size: 12px;
+                         line-height: 1.5; color: var(--ink-muted); }
+#welcome .welcome-actions { display: flex; justify-content: flex-end; gap: 8px;
+                            margin-top: 16px; }
+#welcome .welcome-actions button { font: inherit; font-size: 12.5px; font-weight: 600;
+                                   padding: 6px 12px; cursor: pointer;
+                                   border-radius: 5px; }
+#welcome-start { color: var(--on-solid); background: var(--solid);
+                 border: 1px solid var(--solid); }
+#welcome-start:hover { background: var(--solid-hover); border-color: var(--solid-hover); }
+#welcome button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 760px) {
   .page { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr;
           grid-template-areas: 'bar' 'panel' 'map'; }
@@ -70,8 +151,8 @@ body { margin: 0; background: var(--page); color: var(--ink);
   #panel-toggle { display: inline-flex; align-items: center; padding: 4px 10px;
                   font: inherit; font-size: 12.5px; cursor: pointer;
                   color: var(--ink); background: var(--subtle);
-                  border: 1px solid var(--line-strong); border-radius: 5px; }
-  #panel-toggle:hover { background: var(--subtle-hover); }
+                  border: 1px solid var(--line-control); border-radius: 5px; }
+  #panel-toggle:hover { background: var(--subtle-hover); border-color: var(--ink-muted); }
   
   body.folded .panel { display: none; }
 }
@@ -87,7 +168,8 @@ body.mode-walks #walk-panel, body.mode-address #lookup {
   box-shadow: inset 3px 0 0 var(--accent), var(--shadow); }
 
 .mode-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px;
-             margin: 0; padding: 0 0 8px; border-bottom: 1px solid var(--line); }
+             margin: 0; padding: 0 0 8px; border-bottom: 1px solid var(--line);
+             font: inherit; }
 .mode-head .mark { flex: 0 0 auto; align-self: center; width: 14px; height: 14px;
                    color: var(--ink-muted); }
 .mode-head .title { font-size: 12px; font-weight: 600; letter-spacing: 0.05em;
@@ -110,7 +192,7 @@ body.mode-walks #walk-panel .mark, body.mode-address #lookup .mark { color: var(
 #scope .way:hover { background: var(--subtle-hover); }
 
 #scope .way:has(input:checked) { background: var(--surface);
-                                 border-color: var(--line-strong);
+                                 border-color: var(--line-control);
                                  box-shadow: var(--shadow); }
 #scope .way input { grid-row: 1 / span 2; align-self: center; margin: 0 0 0 1px;
                      accent-color: var(--accent); }
@@ -137,10 +219,10 @@ body.scope-here #walk-panel, body.scope-city #lookup { display: none; }
 #lookup .counts .count { white-space: nowrap; }
 #lookup .counts select { font: inherit; font-size: 12px; padding: 1px 1px 1px 4px;
                          color: var(--ink); background: var(--subtle);
-                         border: 1px solid var(--line); border-radius: 4px;
+                         border: 1px solid var(--line-control); border-radius: 4px;
                          cursor: pointer; }
 #lookup .counts select:hover { background: var(--subtle-hover);
-                               border-color: var(--line-strong); }
+                               border-color: var(--ink-muted); }
 #lookup .counts select:focus-visible { outline: 2px solid var(--accent);
                                        outline-offset: 1px; }
 
@@ -153,13 +235,22 @@ body.scope-here #walk-panel, body.scope-city #lookup { display: none; }
 
 .filter select { font: inherit; font-size: 12.5px; width: 100%; padding: 6px 8px;
                  color: var(--ink); background: var(--subtle);
-                 border: 1px solid var(--line); border-radius: 5px; cursor: pointer; }
-.filter select:hover { background: var(--subtle-hover); border-color: var(--line-strong); }
+                 border: 1px solid var(--line-control); border-radius: 5px;
+                 cursor: pointer; }
+.filter select:hover { background: var(--subtle-hover);
+                       border-color: var(--ink-muted); }
 .filter select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* While the data is on its way, the controls that need it say so. */
+#lookup input:disabled, #lookup select:disabled, #lookup button:disabled,
+.filter select:disabled, #walk-reset:disabled, #saved-save:disabled,
+#saved-share:disabled {
+  cursor: not-allowed; opacity: 0.55; }
+#scope .way:has(input:disabled) { cursor: default; opacity: 0.6; }
 
 #walk-reset { font: inherit; font-size: 12.5px; font-weight: 600; width: 100%;
               padding: 6px 8px; cursor: pointer; color: var(--ink);
-              background: var(--surface); border: 1px solid var(--line-strong);
+              background: var(--surface); border: 1px solid var(--line-control);
               border-radius: 5px; box-shadow: var(--shadow); }
 #walk-reset:hover { background: var(--subtle-hover); border-color: var(--ink-muted); }
 #walk-reset:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -170,7 +261,7 @@ body.scope-here #walk-panel, body.scope-city #lookup { display: none; }
 /* The list under the field. */
 #lookup-picks { margin: 0; padding: 3px; list-style: none; max-height: 168px;
                 overflow-y: auto; background: var(--subtle);
-                border: 1px solid var(--line-strong); border-radius: 5px;
+                border: 1px solid var(--line-control); border-radius: 5px;
                 box-shadow: var(--shadow); }
 #lookup-picks[hidden] { display: none; }
 
@@ -183,10 +274,11 @@ body.scope-here #walk-panel, body.scope-city #lookup { display: none; }
 
 #lookup input { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 12.5px;
                 padding: 6px 9px; color: var(--ink); background: var(--subtle);
-                border: 1px solid var(--line); border-radius: 5px; }
+                border: 1px solid var(--line-control); border-radius: 5px; }
 
-#lookup input::placeholder { color: #57605A; }
-#lookup input:hover { background: var(--subtle-hover); border-color: var(--line-strong); }
+#lookup input::placeholder { color: var(--ink-placeholder); opacity: 1; }
+#lookup input:hover { background: var(--subtle-hover);
+                      border-color: var(--ink-muted); }
 #lookup input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px;
                               background: var(--subtle-hover); }
 
@@ -204,7 +296,7 @@ body.scope-here #walk-panel, body.scope-city #lookup { display: none; }
 #lookup-arm { display: flex; align-items: center; justify-content: center; gap: 6px;
               width: 100%; font: inherit; font-size: 12.5px; font-weight: 600;
               padding: 6px 10px; cursor: pointer; color: var(--ink);
-              background: var(--surface); border: 1px solid var(--line-strong);
+              background: var(--surface); border: 1px solid var(--line-control);
               border-radius: 5px; box-shadow: var(--shadow); }
 
 #lookup-arm .mark { width: 13px; height: 13px; }
@@ -243,7 +335,7 @@ body.arming #map { outline: 2px solid var(--accent); outline-offset: -2px; }
 #lookup-body .pick { font: inherit; font-size: 12px; text-align: left; cursor: pointer;
                      width: 100%; padding: 3px 7px; color: var(--ink);
                      background: var(--surface);
-                     border: 1px solid var(--line-strong); border-radius: 4px;
+                     border: 1px solid var(--line-control); border-radius: 4px;
                      box-shadow: var(--shadow); }
 #lookup-body .pick:hover { background: var(--subtle-hover);
                            border-color: var(--ink-muted); }
@@ -256,10 +348,10 @@ body.arming #map { outline: 2px solid var(--accent); outline-offset: -2px; }
 #saved-step { display: flex; align-items: center; gap: 6px; }
 #saved-step button { flex: 0 0 auto; width: 26px; height: 26px; padding: 0;
                      font: inherit; font-size: 15px; line-height: 1; color: var(--ink);
-                     background: var(--subtle); border: 1px solid var(--line);
+                     background: var(--subtle); border: 1px solid var(--line-control);
                      border-radius: 4px; cursor: pointer; }
 #saved-step button:hover:enabled { background: var(--subtle-hover);
-                                   border-color: var(--line-strong); }
+                                   border-color: var(--ink-muted); }
 
 #saved-step button:disabled { color: var(--ink-muted); opacity: 0.55; cursor: default; }
 #saved-step button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -272,9 +364,9 @@ body.arming #map { outline: 2px solid var(--accent); outline-offset: -2px; }
 #saved-list:empty { display: none; }
 
 .saved-row { display: flex; align-items: stretch; overflow: hidden;
-             background: var(--subtle); border: 1px solid var(--line);
+             background: var(--subtle); border: 1px solid var(--line-control);
              border-radius: 5px; }
-.saved-row.current { background: var(--surface); border-color: var(--line-strong);
+.saved-row.current { background: var(--surface); border-color: var(--line-control);
                      box-shadow: inset 3px 0 0 var(--accent), var(--shadow); }
 .saved-go { flex: 1 1 auto; min-width: 0; padding: 5px 8px; font: inherit;
             font-size: 12px; text-align: left; color: var(--ink); background: none;
@@ -290,12 +382,24 @@ body.arming #map { outline: 2px solid var(--accent); outline-offset: -2px; }
 .saved-drop:hover { color: var(--ink); background: var(--subtle-hover); }
 .saved-drop:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-#saved-save { width: 100%; padding: 6px 8px; font: inherit; font-size: 12.5px;
-              font-weight: 600; color: var(--ink); background: var(--surface);
-              border: 1px solid var(--line-strong); border-radius: 5px;
-              box-shadow: var(--shadow); cursor: pointer; }
+.saved-actions { display: flex; gap: 6px; }
+#saved-save { flex: 1 1 auto; min-width: 0; padding: 6px 8px; font: inherit;
+              font-size: 12.5px; font-weight: 600; color: var(--ink);
+              background: var(--surface); border: 1px solid var(--line-control);
+              border-radius: 5px; box-shadow: var(--shadow); cursor: pointer; }
 #saved-save:hover { background: var(--subtle-hover); border-color: var(--ink-muted); }
 #saved-save:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+#saved-share { flex: 0 0 auto; padding: 6px 10px; font: inherit; font-size: 12.5px;
+               font-weight: 600; color: var(--ink); background: var(--surface);
+               border: 1px solid var(--line-control); border-radius: 5px;
+               box-shadow: var(--shadow); cursor: pointer; }
+#saved-share:hover { background: var(--subtle-hover); border-color: var(--ink-muted); }
+#saved-share:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+#saved.empty #saved-step { display: none; }
+#saved.empty #saved-say:empty { display: none; }
+#saved.empty { gap: 7px; }
 
 #saved-say { margin: 0; font-size: 11.5px; line-height: 1.45; color: var(--ink-muted); }
 #saved-say:empty { margin-top: -9px; }
@@ -313,7 +417,8 @@ body.arming #map { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* The key, then the question it answers. */
 #legend { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
-.info-head { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; }
+.info-head { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px;
+             font: inherit; }
 .info-head .title { font-size: 12px; font-weight: 600; letter-spacing: 0.06em;
                     text-transform: uppercase; color: var(--ink-muted); }
 #legend-body { font-size: 13px; }

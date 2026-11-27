@@ -8,6 +8,8 @@
   <title>Montreal Feature Walking Distance Map</title>
   <meta name='description' content='Walk times from every Montreal street corner to green space and metro entrances, with filters by park kind, size and entrance type.'>
   <link rel='icon' type='image/svg+xml' href='favicon.svg'>
+  <!-- The stored theme is applied before the stylesheet, so there is no flash. -->
+  <script src='theme.js'></script>
   <!-- Tiles and fonts are asked for as early as possible; the page works without either. -->
   <link rel='preconnect' href='https://tile.openstreetmap.org'>
   <link rel='preconnect' href='https://fonts.googleapis.com'>
@@ -18,14 +20,22 @@
 </head>
 <body>
   <div class='page'>
-    <!-- The bar: title, the phone fold, the load status, the source link. -->
+    <!-- The bar: title, the phone fold, the welcome, the load status, the theme and source marks. -->
     <header class='bar'>
       <h1>Walking distance to Montreal's parks and metro stations</h1>
       <!-- On a phone the column stands on the map, so it folds away; this brings it back. -->
       <button id='panel-toggle' type='button' aria-expanded='true'
-              aria-controls='panel'>Toggle filters</button>
+              aria-controls='panel'>Hide panel</button>
+      <!-- The welcome, once per browser, and again whenever it is asked for. -->
+      <button id='welcome-open' type='button' aria-haspopup='dialog'
+              aria-controls='welcome'>How to use</button>
       <!-- What the page is doing, said aloud as it changes. -->
       <p id='status' aria-live='polite'>Loading data...</p>
+      <!-- Light chrome or dark chrome; the map itself stays light. -->
+      <button id='theme-toggle' type='button' aria-pressed='false'
+              aria-label='Dark mode' title='Switch to dark theme'>
+        <svg viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z'></path></svg>
+      </button>
       <!-- The source, as its GitHub mark. -->
       <a class='repo' href='https://github.com/alluvial-fan/fwdm' target='_blank'
          rel='noopener' aria-label='Source code on GitHub'
@@ -34,7 +44,7 @@
       </a>
     </header>
     <!-- The column: story, filters, legend, caveats; the map takes the rest. -->
-    <main class='panel' id='panel'>
+    <main class='panel' id='panel' aria-busy='true'>
       <!-- Why the tool exists and what it does. -->
       <section id='story'>
         <p>We don't pick where we're born, but we do pick where we live. This map makes that choice easier.</p>
@@ -58,7 +68,7 @@
 
       <!-- An address, or a point picked on the map, and the walks from it. -->
       <section class='mode' id='lookup' aria-labelledby='lookup-head'>
-        <p class='mode-head'>
+        <h2 class='mode-head'>
           <svg class='mark' viewBox='0 0 16 16' aria-hidden='true' focusable='false'>
             <circle cx='8' cy='8' r='5' fill='none' stroke='currentColor'
                     stroke-width='1.4'/>
@@ -67,7 +77,7 @@
           </svg>
           <span class='title' id='lookup-head'>Address lookup</span>
           <span class='state' id='address-state'>no answer yet</span>
-        </p>
+        </h2>
         <!-- How many of each kind an answer holds. -->
         <p class='counts'>
           Show
@@ -94,7 +104,7 @@
                  aria-label='Street number and street'
                  role='combobox' aria-autocomplete='list' aria-expanded='false'
                  aria-controls='lookup-picks'>
-          <button type='submit'>Walk it</button>
+          <button type='submit' id='lookup-go'>Walk it</button>
         </form>
         <ul id='lookup-picks' role='listbox' aria-label='Streets in the street file'
             hidden></ul>
@@ -114,7 +124,7 @@
 
       <!-- The second scope: the filters that colour every corner at once. -->
       <section class='mode' id='walk-panel' aria-labelledby='walk-head'>
-        <p class='mode-head'>
+        <h2 class='mode-head'>
           <svg class='mark' viewBox='0 0 16 16' aria-hidden='true' focusable='false'>
             <circle cx='4.4' cy='11.2' r='1.9' fill='currentColor'/>
             <circle cx='8.6' cy='7.2' r='2.6' fill='currentColor'/>
@@ -122,7 +132,7 @@
           </svg>
           <span class='title' id='walk-head'>Walk-time map</span>
           <span class='state' id='walk-state'>nothing asked</span>
-        </p>
+        </h2>
         <div id='filters'>
           <section class='filter' id='park-filter' role='group'
                    aria-labelledby='park-head'>
@@ -171,8 +181,8 @@
         </div>
       </section>
       <!-- The shelf of questions this reader has asked before, kept in this browser by views.js. -->
-      <section class='mode' id='saved' aria-labelledby='saved-head'>
-        <p class='mode-head'>
+      <section class='mode empty' id='saved' aria-labelledby='saved-head'>
+        <h2 class='mode-head'>
           <svg class='mark' viewBox='0 0 16 16' aria-hidden='true' focusable='false'>
             <path d='M8 1.4l1.75 4.2 4.5.36-3.42 2.96 1.06 4.4L8 10.9l-3.89 2.42 1.06-4.4L1.75 5.96l4.5-.36z'
                   fill='none' stroke='currentColor' stroke-width='1.2'
@@ -180,7 +190,7 @@
           </svg>
           <span class='title' id='saved-head'>Saved views</span>
           <span class='state' id='saved-state'>none saved</span>
-        </p>
+        </h2>
         <!-- Back, which view, forward. -->
         <div id='saved-step'>
           <button type='button' id='saved-prev' aria-label='Previous saved view'
@@ -192,12 +202,15 @@
         <!-- One row a view: the name shows it again, the cross forgets it. -->
         <ul id='saved-list'></ul>
         <p id='saved-say' aria-live='polite'></p>
-        <!-- Takes the question on the page and puts it on the shelf. -->
-        <button type='button' id='saved-save'>Save this view</button>
+        <!-- Takes the question on the page and puts it on the shelf, or copies a link. -->
+        <div class='saved-actions'>
+          <button type='button' id='saved-save'>Save this view</button>
+          <button type='button' id='saved-share' title='Copy a link to this view'>Share</button>
+        </div>
       </section>
       <!-- The key, then the question the map is answering. -->
       <section class='info' id='legend' aria-labelledby='legend-head'>
-        <p class='info-head'><span class='title' id='legend-head'>Legend</span></p>
+        <h2 class='info-head'><span class='title' id='legend-head'>Legend</span></h2>
         <div id='legend-body'></div>
       </section>
       <!-- The sources and caveats, folded away. -->
@@ -206,11 +219,35 @@
         <p><strong>Sources.</strong> Metro entrances from the <a href='https://www.stm.info/en/about/developers' target='_blank' rel='noopener'>STM</a>; <a href='https://donnees.montreal.ca/fr/dataset/grands-parcs-parcs-d-arrondissements-et-espaces-publics' target='_blank' rel='noopener'>parks</a>, <a href='https://donnees.montreal.ca/fr/dataset/limites-administratives-agglomeration' target='_blank' rel='noopener'>borough boundaries</a> and the <a href='https://donnees.montreal.ca/dataset/geobase' target='_blank' rel='noopener'>street network</a> (Géobase) from the Ville de Montréal open data portal; map tiles from OpenStreetMap. Street-name suggestions use <a href='https://fusejs.io/' target='_blank' rel='noopener'>Fuse.js</a> (Apache-2.0), vendored in <code>site/vendor</code>. Versions and licences are in the <a href='https://github.com/alluvial-fan/fwdm#readme' target='_blank' rel='noopener'>README</a>.</p>
         <p><strong>Coverage.</strong> The 19 boroughs are drawn; the 15 independent municipalities on the island are greyed out and cannot be clicked.</p>
         <p><strong>Walk times.</strong> Along streets at 1.35 m/s (4.9 km/h). Shortcuts through parks, hills, construction and stop lights are not counted, and a metro walk ends at the entrance, not the platform. A dot's size is the number of streets at the corner.</p>
-        <p><strong>Address lookup.</strong> Searched in your browser, so the 13 MB street file downloads the first time you look up an address. <em>5e</em>, <em>5th</em> and plain <em>5</em> all name the same avenue. A street or number the file does not hold is refused, with the nearest names offered; a misspelling is checked with <a href='https://photon.komoot.io/' target='_blank' rel='noopener'>Photon</a> for its spelling only.</p>
+        <p><strong>Address lookup.</strong> Searched in your browser, so the 13 MB street file downloads the first time you look up an address or open a link to a point. <em>5e</em>, <em>5th</em> and plain <em>5</em> all name the same avenue. A street or number the file does not hold is refused, with the nearest names offered; a misspelling is checked with <a href='https://photon.komoot.io/' target='_blank' rel='noopener'>Photon</a> for its spelling only.</p>
       </details>
     </main>
     <div id='map'></div>
   </div>
+  <!-- The first-open welcome; welcome.js opens it once and remembers that it did. -->
+  <dialog id='welcome' aria-labelledby='welcome-head' aria-describedby='welcome-note'>
+    <div class='welcome-card'>
+      <p class='welcome-kicker'>Welcome</p>
+      <h2 id='welcome-head'>Two ways to ask the map</h2>
+      <ol class='welcome-steps'>
+        <li><strong>A point.</strong> Type a street address, or press
+          <em>Pick on map</em> and click a spot. The map draws the nearest green
+          spaces and metro stations, with the walk to each.</li>
+        <li><strong>The whole city.</strong> Choose a walking time and any filters.
+          Every street corner is coloured by how far it is from what you chose.</li>
+        <li><strong>Keep a question.</strong> <em>Save this view</em> puts it on
+          the shelf in this browser; the arrows step back through what you kept,
+          and <em>Share</em> copies a link to it.</li>
+      </ol>
+      <p class='welcome-note' id='welcome-note'>Saved views and your theme stay in
+        this browser. The street file is fetched only when you look up an address
+        or open a link to a point. Sources and caveats are at the foot of the
+        column.</p>
+      <div class='welcome-actions'>
+        <button type='button' id='welcome-start' autofocus>Start exploring</button>
+      </div>
+    </div>
+  </dialog>
   <script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script>
   <!-- Fuse, vendored so the page and its checks work offline. -->
   <script src='vendor/fuse.min.js'></script>
@@ -218,5 +255,10 @@
   <!-- views.js: the saved views, after app.js declares the three functions it needs. -->
   <script src='views.js'></script>
   <script>addViews({ capture: captureView, name: viewName, apply: applyView });</script>
+  <!-- welcome.js: the first-open dialog, independent of the map. -->
+  <script src='welcome.js'></script>
+  <script>addWelcome();</script>
+  <!-- theme.js was loaded in the head; this wires its button. -->
+  <script>addTheme();</script>
 </body>
 </html>

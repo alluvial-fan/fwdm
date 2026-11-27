@@ -10,6 +10,7 @@ function addViews(parts) {
   const here = document.getElementById('saved-here');
   const state = document.getElementById('saved-state');
   const says = document.getElementById('saved-say');
+  const shelf = document.getElementById('saved');
   if (!list || !save || !prev || !next || !here || !state || !says) { return; }
 
   let views = readStore();
@@ -52,6 +53,9 @@ function addViews(parts) {
   function render() {
     list.textContent = '';
     views.forEach(function (view, at) { list.appendChild(row(view, at)); });
+    if (shelf && shelf.classList) {
+      shelf.classList.toggle('empty', views.length === 0);
+    }
     state.textContent = views.length ? views.length + ' saved' : 'none saved';
     state.title = views.length
       ? 'Kept in this browser, on this page\u2019s own shelf'
@@ -71,6 +75,7 @@ function addViews(parts) {
     go.type = 'button';
     go.className = 'saved-go';
     go.textContent = nameOf(view);
+    go.title = nameOf(view);
     if (at === showing) { go.setAttribute('aria-current', 'true'); }
     go.addEventListener('click', function () { show(at); });
     const drop = document.createElement('button');
@@ -124,6 +129,9 @@ function addViews(parts) {
     }
     if (said === 'loading') {
       return 'Loading the street file to show ' + name + '.';
+    }
+    if (said === 'superseded') {
+      return 'The page moved on before "' + name + '" could be put back.';
     }
     return '"' + name + '" could not be put back.';
   }
@@ -224,11 +232,7 @@ function addViews(parts) {
 // --- The page's own controls --------------------------------------------
   const panel = document.getElementById('panel');
   if (panel) {
-    panel.addEventListener('change', function (event) {
-      const id = event.target && event.target.id;
-      if (id === 'scope-here' || id === 'scope-city') { return; }
-      left();
-    });
+    panel.addEventListener('change', function () { left(); });
     panel.addEventListener('submit', function () { left(); });
   }
 

@@ -18,16 +18,19 @@ The site is live at <https://alluvial-fan.github.io/fwdm/>: no account, no insta
 
 To run it locally, open [site/index.html](site/index.html) with [Live Server](https://marketplace.visualstudio.com/items?itemName=ritwickdey.LiveServer) in VS Code. Opening the file directly will not load the data.
 
-A reader can do four things:
+A reader can do five things:
 
 - **Filter.** Parks, metros or both, with walk-time ranges, green spaces by types and size, and whether the metro entrance must be step-free; one button under the filters puts every menu back to n/a.
 - **Pick on map.** Press the "Pick on Map" button, then click a spot to measure from there.
 - **Type an address.** A house number and a street name; the page finds it and (assuming it's within the boundaries) measures from there.
 - **Keep a view.** Save what the column is showing to a shelf under the two panels, step back to it later, or forget it. See [Saved views](#saved-views).
+- **Share a view.** **Share** beside the shelf copies a link to the point or filters on the page; opening the link restores them.
+
+The first visit opens a short welcome; **How to use** in the bar brings it back. The moon beside the source link switches the chrome between light and dark; the map itself stays light.
 
 ### Saved views
 
-The column keeps a shelf of the questions already asked, so a house hunt does not mean retyping the same address every evening. **Save this view** keeps whatever the page is showing: the point asked about, the five filters, the counts, the scope, and where the map was looking. A row or the two step buttons puts a view back; the cross beside a row forgets it.
+The column keeps a shelf of the questions already asked, so a house hunt does not mean retyping the same address every evening. **Save this view** keeps whatever the page is showing: the point asked about, the five filters, the counts, the scope, and where the map was looking. A row or the two step buttons puts a view back; the cross beside a row forgets it. **Share** copies a link to that same view, keeping the address bar on it as the page changes. The view travels in the `view` query parameter as a compact, URL-safe code rather than raw JSON, so a link to a point stays short.
 
 Views live in this browser's `localStorage` under `fwdm-views:`, twenty at a time, per browser and per copy of the site. Nothing is sent anywhere. A browser that refuses the write - private mode, no room left - says so and keeps nothing.
 
