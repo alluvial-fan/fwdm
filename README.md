@@ -21,7 +21,7 @@ To run it locally, open [site/index.html](site/index.html) with [Live Server](ht
 A reader can do five things:
 
 - **Filter.** Parks, metros or both, with walk-time ranges, green spaces by types and size, and whether the metro entrance must be step-free; one button under the filters puts every menu back to n/a.
-- **Pick on map.** Press the "Pick on Map" button, then click a spot to measure from there.
+- **Pick on map.** In the point view, click anywhere in the coloured boroughs to measure from there; **Pick on Map** is still there for an explicit click. A second click marks a new spot and asks before it moves an answer, and a click in the greyed-out municipalities is refused with a reason while the last answer stays.
 - **Type an address.** A house number and a street name; the page finds it and (assuming it's within the boundaries) measures from there.
 - **Keep a view.** Save what the column is showing to a shelf under the two panels, step back to it later, or forget it. See [Saved views](#saved-views).
 - **Share a view.** **Share** beside the shelf copies a link to the point or filters on the page; opening the link restores them.
@@ -98,7 +98,7 @@ My edge case is when the address is either not recognized, or no calculations fo
 | --- | --- | --- |
 | I enter an address in the search bar. | It selects it and maps the closest metro/parks(1 for each type/size) and it maps the walking path. | It selects that point, draws the paths to the closest 3 parks and metro stations with information in the sidebar on how long it takes to get to each of these points. |
 | I choose the "selector mode" and I click somewhere on the map. | It identifies the closest physical address, and maps the closest metro/parks and walking paths. | There is no selector mode, but you can just click anywhere and it will calculate the closest parks and points based on where you clicked. It does not tell you the closest address to where you are since it does not need that. |
-| I choose an address which isn't on the island of Montreal/out of bounds. | An error message lets me know the address was not found/out of bounds. | I get this error message: That spot is outside the 19 boroughs this map covers, so the page measures nothing there. |
+| I choose an address which isn't on the island of Montreal/out of bounds. | An error message lets me know the address was not found/out of bounds. | The page says: That spot is outside the 19 boroughs this map measures. The grey areas are independent municipalities, so there is nowhere to start walking from. If an answer was already showing, it stays on the map. |
 
 ### Pre-flight report (Lab 7)
 

@@ -116,6 +116,9 @@ function setScope(scope) {
   const city = document.getElementById('scope-city');
   if (here && 'checked' in here) { here.checked = page.scope === 'here'; }
   if (city && 'checked' in city) { city.checked = page.scope === 'city'; }
+  clearPending();
+  setError('');
+  refreshHint();
 }
 
 // Wire the two scope radios.
@@ -337,6 +340,7 @@ function start() {
       describeWalk();
       page.walkGroup = L.layerGroup().addTo(map);
       page.lookupGroup = L.layerGroup().addTo(map);
+      page.pickGroup = L.layerGroup().addTo(map);
       wireFilters();
       wireLookup();
       wireShare();
@@ -408,8 +412,9 @@ const EDGE_STYLE = { color: '#334155', weight: 1, opacity: 0.55,
 
 const page = { dots: null, metro: null, parks: null,
                metros: null, walkGroup: null, mask: null, graph: null,
-               lookupGroup: null, rings: null, frame: null, answered: false,
-               cleared: false, arming: false, drawToken: 0,
+               lookupGroup: null, pickGroup: null, pending: null,
+               rings: null, frame: null, answered: false,
+               cleared: false, arming: false, wired: false, drawToken: 0,
                scope: 'here', counts: null, last: null, ready: null,
                opened: false, urlLive: false, viewToken: 0,
                names: null, index: null, fuse: null, offers: null,
@@ -702,7 +707,8 @@ function drawDots(wanted, counts, token, finished) {
       const marker = L.circleMarker(
         [feature.geometry.coordinates[1], feature.geometry.coordinates[0]], {
           radius: WALK_RADII[feature.properties.degree] || WALK_RADII.other,
-          color: WALK_RING, weight: 1.4, fillColor: look.colour, fillOpacity: 0.95
+          color: WALK_RING, weight: 1.4, fillColor: look.colour, fillOpacity: 0.95,
+          bubblingMouseEvents: false
         });
       marker.bindPopup(function () { return cornerPopup(number, look); });
       page.walkGroup.addLayer(marker);
@@ -735,6 +741,8 @@ function clearCityDraw() {
 
 // Take the last point answer off the map and out of the panel.
 function clearPointAnswer(message) {
+  clearPending();
+  setError('');
   if (!page.answered && !page.last && !page.offers) { return false; }
   if (typeof document === 'undefined') {
     page.answered = false;
@@ -771,6 +779,11 @@ function redraw() {
     if (page.mask) { page.mask.bringToFront(); }
     if (page.lookupGroup) {
       page.lookupGroup.eachLayer(function (layer) {
+        if (layer.bringToFront) { layer.bringToFront(); }
+      });
+    }
+    if (page.pickGroup) {
+      page.pickGroup.eachLayer(function (layer) {
         if (layer.bringToFront) { layer.bringToFront(); }
       });
     }
@@ -841,8 +854,7 @@ function questionText(wanted) {
     return 'The map is showing the walks from the point you asked about.';
   }
   if (page.scope === 'here') {
-    return 'Ask about an address, or press Pick on map and click a spot, to ' +
-      'see its walks.';
+    return 'Click a spot on the map, or type an address above, to see its walks.';
   }
   if (!wanted.length) {
     return 'Set a walking time above to colour the map.';
@@ -988,6 +1000,8 @@ function wireFilters() {
 function afterChange(initial) {
   try {
     armOff();
+    clearPending();
+    setError('');
     walk.asked = askFilters();
     if (Object.keys(walk.asked).length) {
       clearAnswer();
@@ -1602,25 +1616,42 @@ function lookupRouteStyle(index) {
     weight: LOOKUP_ROUTE_WEIGHT,
     opacity: LOOKUP_ROUTE_OPACITY,
     lineCap: 'round',
+    bubblingMouseEvents: false,
     dashArray: turn === 0 ? base.dashArray
       : turn % 2 ? '1 5' : '14 6'
   };
 }
 
 const LOOKUP_HALO = { radius: 17, stroke: false, fillColor: '#1F2D5A',
-                      fillOpacity: 0.16 };
+                      fillOpacity: 0.16, bubblingMouseEvents: false };
 const LOOKUP_START = { radius: 7, color: '#ffffff', weight: 2.5,
-                       fillColor: '#1F2D5A', fillOpacity: 1 };
+                       fillColor: '#1F2D5A', fillOpacity: 1,
+                       bubblingMouseEvents: false };
 const LOOKUP_PARK_END = { radius: 5, color: '#1B5E20', weight: 2,
-                          fillColor: '#66BB6A', fillOpacity: 1 };
+                          fillColor: '#66BB6A', fillOpacity: 1,
+                          bubblingMouseEvents: false };
 const LOOKUP_ENTRANCE = { radius: 6.5, color: '#4A4A4A', weight: 2,
-                          fillColor: '#FFFFFF', fillOpacity: 1 };
+                          fillColor: '#FFFFFF', fillOpacity: 1,
+                          bubblingMouseEvents: false };
+const LOOKUP_PENDING = { radius: 8, color: '#7C2D12', weight: 2.5,
+                         fillColor: '#FB923C', fillOpacity: 0.95,
+                         bubblingMouseEvents: false };
+const LOOKUP_REFUSED = { radius: 8, color: '#7F1D1D', weight: 2.5,
+                         fillColor: '#FCA5A5', fillOpacity: 0.95,
+                         bubblingMouseEvents: false };
 const LOOKUP_PARK = { color: '#0B3D0F', weight: 3, opacity: 0.95,
-                      fillColor: '#A5D6A7', fillOpacity: 0.45 };
+                      fillColor: '#A5D6A7', fillOpacity: 0.45,
+                      bubblingMouseEvents: false };
 const LOOKUP_PARK_HALO = { color: '#FFFFFF', weight: 8, opacity: 0.8,
-                           fill: false, interactive: false };
+                           fill: false, interactive: false,
+                           bubblingMouseEvents: false };
 const LOOKUP_ZOOM = 16;    // the closest the map is taken to an answer
 const LOOKUP_PAD = 40;     // pixels of margin round the six points fitted
+const REFUSED_OUTSIDE = 'That spot is outside the 19 boroughs this map ' +
+  'measures. The grey areas are independent municipalities, so there is ' +
+  'nowhere to start walking from.';
+const REFUSED_STREET = 'No street within ' + SNAP_METRES + ' m of that spot, ' +
+  'so there is nowhere to start walking from.';
 
 const PHOTON_ASSIST = true;
 const PHOTON_URL = 'https://photon.komoot.io/api/';
@@ -1703,21 +1734,79 @@ function loadGraph() {
 }
 
 // --- Arming the map --------------------------------------------------------
+// A layer that belongs to an answer, not to the base map.
+function answerLayer(layer) {
+  if (!layer) { return false; }
+  return ['lookupGroup', 'pickGroup', 'walkGroup'].some(function (name) {
+    const group = page[name];
+    return !!group && typeof group.hasLayer === 'function' &&
+      group.hasLayer(layer);
+  });
+}
+
 // What one click on the map means.
-function clickMeans(event, armed) {
-  if (event.layer && event.layer !== page.mask) { return 'layer'; }
-  return armed ? 'ask' : 'nothing';
+function clickMeans(event, live) {
+  if (answerLayer(event.layer)) { return 'layer'; }
+  return live ? 'ask' : 'nothing';
+}
+
+// Whether a click may pick a point without pressing the button.
+function liveMap(armed, scope) {
+  return armed === true || scope === 'here';
+}
+
+// What to do with a click, once the layer under it is known.
+function clickAction(means, answered, inside) {
+  if (means === 'nothing' || means === 'layer') { return means; }
+  if (!inside) { return 'refuse'; }
+  return answered ? 'confirm' : 'ask';
 }
 
 const HINT_RESTING = '';
+const HINT_HERE = 'Click a spot on the map, or type an address above, to see ' +
+  'its walks.';
+const HINT_SECOND = 'Click another spot on the map to move the answer. You ' +
+  'will confirm before it changes.';
+const HINT_CONFIRM = 'New spot marked. Choose Use this point to move the ' +
+  'answer, or press Escape to keep this view.';
+const HINT_REFUSED = 'No walk can start there. Click inside the coloured ' +
+  'boroughs, or type an address.';
 const HINT_ARMED = 'Map armed: click a point to ask about it. Escape, or the ' +
   'button again, puts it down.';
 
+// The line under the field when no click is waiting to be confirmed.
+function restingHint() {
+  if (!page.wired || page.scope !== 'here') { return HINT_RESTING; }
+  return page.answered ? HINT_SECOND : HINT_HERE;
+}
+
+function refreshHint() {
+  setHint(page.arming ? HINT_ARMED : restingHint());
+}
+
 // Write the line under the field.
 function setHint(text) {
-  if (typeof document === 'undefined') { return; }
+  if (typeof document === 'undefined' || !document.getElementById) { return; }
   const hint = document.getElementById('lookup-hint');
   if (hint) { hint.textContent = text; }
+}
+
+// Write the failure line under the field, or hide it again.
+function setError(text) {
+  if (typeof document === 'undefined' || !document.getElementById) { return; }
+  const box = document.getElementById('lookup-error');
+  if (!box) { return; }
+  if (!text) {
+    box.textContent = '';
+    if (typeof box.setAttribute === 'function') {
+      box.setAttribute('hidden', '');
+    }
+    return;
+  }
+  if (typeof box.removeAttribute === 'function') {
+    box.removeAttribute('hidden');
+  }
+  box.textContent = text;
 }
 
 // Write one of the two panels' state words.
@@ -1746,14 +1835,18 @@ function showMode() {
 function armMark(on) {
   if (typeof document === 'undefined') { return; }
   const button = document.getElementById('lookup-arm');
-  if (button) { button.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+  if (button && typeof button.setAttribute === 'function') {
+    button.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
   const body = document.body;
   if (body && body.classList) { body.classList.toggle('arming', on); }
-  setHint(on ? HINT_ARMED : HINT_RESTING);
+  setHint(on ? HINT_ARMED : restingHint());
 }
 
 // Arm the map.
 function armOn() {
+  clearPending();
+  setError('');
   page.arming = true;
   armMark(true);
 }
@@ -1763,6 +1856,111 @@ function armOff() {
   if (!page.arming) { return; }
   page.arming = false;
   armMark(false);
+}
+
+// The popup a second click puts beside its mark.
+function pendingPopup() {
+  return '<p class="pick-q">Use this spot?</p>' +
+    '<p class="pick-say">The answer will move here and the map will reframe. ' +
+      'Your current view stays until you confirm.</p>' +
+    '<div class="pick-actions">' +
+      '<button type="button" class="pick-go">Use this point</button>' +
+      '<button type="button" class="pick-keep">Keep current view</button>' +
+    '</div>';
+}
+
+// Forget the mark and its popup, without touching the answer underneath.
+function forgetPendingWhenClosed(marker) {
+  marker.on('popupclose', function () {
+    const held = page.pending;
+    if (!held || held.marker !== marker) { return; }
+    page.pending = null;
+    if (page.pickGroup) { page.pickGroup.removeLayer(marker); }
+    refreshHint();
+  });
+}
+
+function clearPending() {
+  const held = page.pending;
+  page.pending = null;
+  if (held && held.marker) {
+    if (typeof held.marker.closePopup === 'function') {
+      held.marker.closePopup();
+    }
+    if (page.pickGroup &&
+        typeof page.pickGroup.removeLayer === 'function') {
+      page.pickGroup.removeLayer(held.marker);
+    }
+  }
+  refreshHint();
+}
+
+// Mark a new spot and ask before moving the answer there.
+function markPending(lat, lng) {
+  clearPending();
+  setError('');
+  if (typeof L === 'undefined' || !page.pickGroup) {
+    return lookupPoint(lat, lng);
+  }
+  const marker = L.circleMarker([lat, lng], LOOKUP_PENDING);
+  marker.bindPopup(pendingPopup(), { className: 'pick-popup', autoPan: false,
+                                     minWidth: 210, maxWidth: 280 });
+  marker.on('popupopen', function () {
+    const popup = marker.getPopup ? marker.getPopup() : null;
+    const element = popup && popup.getElement ? popup.getElement() : null;
+    if (!element || !element.querySelector) { return; }
+    const go = element.querySelector('.pick-go');
+    const keep = element.querySelector('.pick-keep');
+    function use(event) {
+      if (event) { event.stopPropagation(); }
+      usePending();
+    }
+    function stay(event) {
+      if (event) { event.stopPropagation(); }
+      clearPending();
+      setError('');
+    }
+    if (go) { go.addEventListener('click', use); }
+    if (keep) { keep.addEventListener('click', stay); }
+    if (go && go.focus) {
+      try { go.focus({ preventScroll: true }); } catch (error) { go.focus(); }
+    }
+  });
+  forgetPendingWhenClosed(marker);
+  page.pending = { marker: marker, lat: lat, lng: lng };
+  page.pickGroup.addLayer(marker);
+  marker.openPopup();
+  setHint(HINT_CONFIRM);
+}
+
+// Move the answer to the spot the reader just confirmed.
+function usePending() {
+  const held = page.pending;
+  if (!held) { return; }
+  const lat = held.lat;
+  const lng = held.lng;
+  clearPending();
+  setError('');
+  lookupPoint(lat, lng);
+}
+
+// Say why a click cannot start a walk, and mark where it landed.
+function refusePoint(lat, lng, message) {
+  clearPending();
+  const said = (message || REFUSED_OUTSIDE) +
+    (page.answered ? ' The map still shows the last answer.' : '');
+  setError(said);
+  setHint(HINT_REFUSED);
+  if (typeof L === 'undefined' || !page.pickGroup) { return; }
+  const marker = L.circleMarker([lat, lng], LOOKUP_REFUSED);
+  marker.bindPopup('<p class="pick-q pick-error-title">No walk can start here</p>' +
+    '<p class="pick-say">' + escapeHtml(said) + '</p>',
+    { className: 'pick-popup is-refused', autoPan: false,
+      minWidth: 190, maxWidth: 270 });
+  forgetPendingWhenClosed(marker);
+  page.pending = { marker: marker, lat: lat, lng: lng, refused: true };
+  page.pickGroup.addLayer(marker);
+  marker.openPopup();
 }
 
 // Wire the box and the map's click.
@@ -1790,14 +1988,31 @@ function wireLookup() {
     });
   }
   document.addEventListener('keydown', function (event) {
-    if (event.key === 'Escape') { armOff(); }
+    if (event.key === 'Escape') {
+      clearPending();
+      setError('');
+      armOff();
+    }
   });
   map.on('click', function (event) {
-    const means = clickMeans(event, page.arming);
-    if (means === 'nothing') { return; }
-    if (means === 'ask') { armOff(); }
-    lookupPoint(event.latlng.lat, event.latlng.lng);
+    const means = clickMeans(event, liveMap(page.arming, page.scope));
+    const inside = inDrawn(event.latlng.lat, event.latlng.lng);
+    const action = clickAction(means, page.answered, inside);
+    if (action === 'nothing' || action === 'layer') { return; }
+    armOff();
+    if (action === 'confirm') {
+      markPending(event.latlng.lat, event.latlng.lng);
+    } else if (action === 'refuse') {
+      refusePoint(event.latlng.lat, event.latlng.lng);
+    } else {
+      lookupPoint(event.latlng.lat, event.latlng.lng);
+    }
   });
+  page.wired = true;
+  if (document.body && document.body.classList) {
+    document.body.classList.add('pick-live');
+  }
+  refreshHint();
   wireSuggestions();
 }
 
@@ -2041,7 +2256,7 @@ function lookupTyped(text) {
   const typed = String(text === undefined || text === null ? '' : text).trim();
   if (!typed) {
     return sayLookup('Type a street number and a street, as in 4250 Rue ' +
-      'Sherbrooke Est, or press Pick on map and click the map.');
+      'Sherbrooke Est, or click a spot on the map.');
   }
   waitForGraph();
   loadGraph().then(function (graph) {
@@ -2101,10 +2316,11 @@ function showPlaced(graph, placed, typed, asked) {
 
 // Answer a click on the map.
 function lookupPoint(lat, lng) {
+  clearPending();
+  setError('');
   const token = page.viewToken += 1;
   if (!inDrawn(lat, lng)) {
-    return sayLookup('That spot is outside the 19 boroughs this map covers, so ' +
-      'the page measures nothing there.');
+    return refusePoint(lat, lng, REFUSED_OUTSIDE);
   }
   waitForGraph();
   loadGraph().then(function (graph) {
@@ -2112,8 +2328,7 @@ function lookupPoint(lat, lng) {
     readCounts();
     const found = lookupAt(graph, [lng, lat]);
     if (found.kind === 'no-street') {
-      return sayLookup('No street within ' + SNAP_METRES + ' m of that spot, so ' +
-        'there is nowhere to start walking from.');
+      return refusePoint(lat, lng, REFUSED_STREET);
     }
     drawLookup([lng, lat], found, 'The point you picked', null);
   }).catch(function (error) {
@@ -2130,6 +2345,8 @@ function waitForGraph() {
 
 // Write the line under the field, clearing the last answer.
 function sayLookup(message, offers) {
+  clearPending();
+  setError('');
   if (page.lookupGroup) { page.lookupGroup.clearLayers(); }
   if (map && typeof map.closePopup === 'function') { map.closePopup(); }
   page.answered = false;
@@ -2138,6 +2355,7 @@ function sayLookup(message, offers) {
   document.getElementById('lookup-body').innerHTML =
     '<p class="said">' + escapeHtml(message) + '</p>' + offerList(offers);
   showMode();
+  refreshHint();
   if (walk.corners && document.getElementById('legend-body')) {
     drawLegend(newCounts(), Object.keys(walk.asked));
   }
@@ -2171,6 +2389,8 @@ function listOf(words) {
 function drawLookup(point, found, label, how) {
   showPanel();
   setScope('here');
+  clearPending();
+  setError('');
   const cleared = resetFilters();
   clearCityDraw();
   page.lookupGroup.clearLayers();
@@ -2246,6 +2466,7 @@ function drawLookup(point, found, label, how) {
       'would not be shown with the answer.</p>' : ''
   ].join('');
   showMode();
+  refreshHint();
   if (walk.corners) { drawLegend(newCounts(), []); }
   syncUrl();
 }
@@ -2258,6 +2479,7 @@ function addParkOutline(number) {
                                                  interactive: false }));
   const outline = L.geoJSON(feature, { style: LOOKUP_PARK });
   outline.eachLayer(function (piece) {
+    if (piece.options) { piece.options.bubblingMouseEvents = false; }
     piece.bindPopup(function () { return parkPopup(feature.properties); });
   });
   page.lookupGroup.addLayer(outline);
@@ -4210,7 +4432,7 @@ async function checkWithoutBrowser() {
     global.document = realDocument;
     check('leaving the city clears its dots, stops a draw in flight, and says the map is empty',
       cleared === 1 && after.token === 42 && after.asked === 0
-      && after.legend.indexOf('Ask about an address') >= 0,
+      && after.legend.indexOf('Click a spot') >= 0,
       cleared + ' layers cleared, token ' + after.token + ', ' + after.asked +
       ' questions left');
   })();
@@ -4254,7 +4476,7 @@ async function checkWithoutBrowser() {
     page.answered = wasAnswered;
     check('the key asks for a point in one scope, a time in the other, and says when a ' +
       'point is shown',
-      here.indexOf('Pick on map') >= 0 && empty.indexOf('Set a walking time') >= 0
+      here.indexOf('Click a spot') >= 0 && empty.indexOf('Set a walking time') >= 0
       && point.indexOf('walks from the point') >= 0,
       [here, empty, point].join(' | '));
   })();
@@ -4480,25 +4702,221 @@ async function checkWithoutBrowser() {
 
 // --- The arm on the map ----------------------------------------------------
   const realMask = page.mask;
+  const realLookupGroup = page.lookupGroup;
+  const realPickGroup = page.pickGroup;
+  const realWalkGroup = page.walkGroup;
   page.mask = { kind: 'mask' };
   const shape = { kind: 'park' };
+  const answer = { kind: 'route' };
+  page.lookupGroup = { hasLayer: function (layer) { return layer === answer; } };
+  page.pickGroup = { hasLayer: function () { return false; } };
+  page.walkGroup = { hasLayer: function () { return false; } };
   const means = [
-    ['unarmed on the map', clickMeans({}, false), 'nothing'],
-    ['armed on the map', clickMeans({}, true), 'ask'],
-    ['armed on the mask', clickMeans({ layer: page.mask }, true), 'ask'],
-    ['unarmed on the mask', clickMeans({ layer: page.mask }, false), 'nothing'],
-    ['armed on a park', clickMeans({ layer: shape }, true), 'layer'],
-    ['unarmed on a park', clickMeans({ layer: shape }, false), 'layer']
+    ['a click in the point view', clickMeans({}, liveMap(false, 'here')), 'ask'],
+    ['a click in the city view before arming',
+      clickMeans({}, liveMap(false, 'city')), 'nothing'],
+    ['an armed click in the city view',
+      clickMeans({}, liveMap(true, 'city')), 'ask'],
+    ['a click on the mask', clickMeans({ layer: page.mask }, true), 'ask'],
+    ['a click on a park', clickMeans({ layer: shape }, true), 'ask'],
+    ['a click on an answer route', clickMeans({ layer: answer }, true), 'layer'],
+    ['an unarmed click on an answer route',
+      clickMeans({ layer: answer }, false), 'layer']
   ];
   const wrongMeans = means.filter(function (each) { return each[1] !== each[2]; });
-  check('a click asks about a point only once the map has been armed',
+  check('a click picks in the point view, while the city view still waits for the button',
     wrongMeans.length === 0,
     wrongMeans.length ? wrongMeans.map(function (each) {
       return each[0] + ' -> ' + each[1];
     }).join(', ') : means.map(function (each) {
       return each[0] + ' -> ' + each[1];
     }).join('; '));
+
+  const live = [
+    ['the point view, unarmed', liveMap(false, 'here'), true],
+    ['the point view, armed', liveMap(true, 'here'), true],
+    ['the city view, unarmed', liveMap(false, 'city'), false],
+    ['the city view, armed', liveMap(true, 'city'), true]
+  ];
+  check('a click is live in the point view, armed anywhere, and otherwise inert',
+    live.every(function (each) { return each[1] === each[2]; }),
+    live.map(function (each) { return each[0] + ' -> ' + each[1]; }).join('; '));
+
+  const actions = [
+    ['a first point inside', clickAction('ask', false, true), 'ask'],
+    ['a second point inside', clickAction('ask', true, true), 'confirm'],
+    ['a point outside', clickAction('ask', false, false), 'refuse'],
+    ['a point outside after an answer', clickAction('ask', true, false), 'refuse'],
+    ['a drawn feature', clickAction('layer', true, true), 'layer'],
+    ['the city view before arming', clickAction('nothing', true, false), 'nothing']
+  ];
+  const wrongActions = actions.filter(function (each) {
+    return each[1] !== each[2];
+  });
+  check('a first point answers, a second confirms, and an outside point is refused',
+    wrongActions.length === 0,
+    wrongActions.length ? wrongActions.map(function (each) {
+      return each[0] + ' -> ' + each[1];
+    }).join(', ') : actions.map(function (each) {
+      return each[0] + ' -> ' + each[1];
+    }).join('; '));
+
+  check('answer marks and city dots keep their own clicks, so a card does not ask again',
+    LOOKUP_START.bubblingMouseEvents === false
+    && LOOKUP_PARK_END.bubblingMouseEvents === false
+    && LOOKUP_ENTRANCE.bubblingMouseEvents === false
+    && LOOKUP_PENDING.bubblingMouseEvents === false
+    && LOOKUP_REFUSED.bubblingMouseEvents === false
+    && LOOKUP_PARK.bubblingMouseEvents === false
+    && lookupRouteStyle(0).bubblingMouseEvents === false
+    && /fillOpacity: 0\.95,\s*bubblingMouseEvents: false/.test(appSource)
+    && /if \(piece\.options\) \{ piece\.options\.bubblingMouseEvents = false; \}/
+      .test(appSource),
+    'lookup ' + LOOKUP_START.bubblingMouseEvents + ', pending ' +
+      LOOKUP_PENDING.bubblingMouseEvents + ', route ' +
+      lookupRouteStyle(0).bubblingMouseEvents);
+
+  const confirm = pendingPopup();
+  check('the confirm popup offers the new point or the current view',
+    confirm.indexOf('Use this point') >= 0
+    && confirm.indexOf('Keep current view') >= 0
+    && /class="pick-actions"/.test(confirm)
+    && /class="pick-go"/.test(confirm)
+    && /class="pick-keep"/.test(confirm),
+    confirm);
+
+  (function () {
+    const realL = global.L;
+    const realDocument = global.document;
+    const realGroup = page.pickGroup;
+    const realPending = page.pending;
+    const realLookupPoint = lookupPoint;
+    const realAnswered = page.answered;
+    const realScope = page.scope;
+    const realWired = page.wired;
+    const hint = { textContent: '' };
+    const error = { textContent: '', hidden: true,
+      setAttribute: function (name) {
+        if (name === 'hidden') { error.hidden = true; }
+      },
+      removeAttribute: function (name) {
+        if (name === 'hidden') { error.hidden = false; }
+      } };
+    const layers = [];
+    page.pickGroup = {
+      addLayer: function (layer) { layers.push(layer); },
+      removeLayer: function (layer) {
+        const at = layers.indexOf(layer);
+        if (at >= 0) { layers.splice(at, 1); }
+      },
+      eachLayer: function (visit) { layers.slice().forEach(visit); }
+    };
+    page.answered = true;
+    page.scope = 'here';
+    page.wired = true;
+    global.document = {
+      getElementById: function (id) {
+        if (id === 'lookup-hint') { return hint; }
+        if (id === 'lookup-error') { return error; }
+        return null;
+      }
+    };
+    global.L = {
+      circleMarker: function (at, style) {
+        const marker = {
+          at: at, style: style, popup: '', options: null, handlers: {},
+          bindPopup: function (html, options) {
+            marker.popup = html;
+            marker.options = options;
+            return marker;
+          },
+          on: function (name, visit) { marker.handlers[name] = visit; },
+          openPopup: function () {
+            if (marker.handlers.popupopen) { marker.handlers.popupopen(); }
+          },
+          closePopup: function () {
+            if (marker.handlers.popupclose) { marker.handlers.popupclose(); }
+          },
+          getPopup: function () {
+            return { getElement: function () { return null; } };
+          }
+        };
+        return marker;
+      }
+    };
+    let asked = null;
+    lookupPoint = function (lat, lng) { asked = [lat, lng]; };
+
+    markPending(45.5, -73.6);
+    const held = page.pending;
+    const marked = { layers: layers.length, at: held && held.marker.at,
+                     style: held && held.marker.style,
+                     popup: held && held.marker.popup,
+                     hint: hint.textContent, asked: asked };
+    usePending();
+    const used = { layers: layers.length, pending: page.pending, asked: asked,
+                   hint: hint.textContent };
+
+    asked = null;
+    markPending(45.51, -73.61);
+    const cancelMarker = page.pending.marker;
+    cancelMarker.handlers.popupclose();
+    const cancelled = { layers: layers.length, pending: page.pending,
+                        hint: hint.textContent };
+
+    error.hidden = true;
+    error.textContent = '';
+    refusePoint(45.2, -73.8, 'That spot is outside.');
+    const refused = { layers: layers.length, pending: !!page.pending,
+                      style: page.pending && page.pending.marker.style,
+                      error: error.textContent, hidden: error.hidden,
+                      hint: hint.textContent };
+    clearPending();
+
+    lookupPoint = realLookupPoint;
+    page.pickGroup = realGroup;
+    page.pending = realPending;
+    page.answered = realAnswered;
+    page.scope = realScope;
+    page.wired = realWired;
+    global.document = realDocument;
+    global.L = realL;
+
+    check('a second point is only moved after Use this point, and closing it keeps the answer',
+      marked.layers === 1 && marked.at[0] === 45.5 && marked.at[1] === -73.6
+      && marked.style === LOOKUP_PENDING && /Use this point/.test(marked.popup)
+      && marked.hint === HINT_CONFIRM && marked.asked === null
+      && used.layers === 0 && used.pending === null && used.asked[0] === 45.5
+      && used.asked[1] === -73.6 && used.hint === HINT_SECOND
+      && cancelled.layers === 0 && cancelled.pending === null
+      && cancelled.hint === HINT_SECOND,
+      JSON.stringify([marked, used, cancelled]));
+
+    check('an outside point writes a reason and keeps the answer on the map',
+      refused.layers === 1 && refused.pending === true
+      && refused.style === LOOKUP_REFUSED
+      && refused.error.indexOf('That spot is outside.') >= 0
+      && refused.error.indexOf('still shows the last answer') >= 0
+      && refused.hidden === false && refused.hint === HINT_REFUSED,
+      JSON.stringify(refused));
+  })();
+
+  check('a refused click has a visible reason, and its mark sits above the grey mask',
+    /<p class='error' id='lookup-error' role='alert' hidden>/.test(markup)
+    && /#lookup \.error\s*\{[^}]*color:\s*var\(--danger\)/.test(style)
+    && /\.pick-popup \.pick-go\s*\{/.test(style)
+    && /body\.pick-live\.scope-here #map\.leaflet-container\s*\{\s*cursor:\s*crosshair;/.test(style)
+    && /page\.pickGroup = L\.layerGroup\(\)\.addTo\(map\)/.test(appSource)
+    && /if \(page\.pickGroup\) \{[\s\S]{0,180}?bringToFront/.test(appSource)
+    && /function refusePoint/.test(appSource)
+    && /setError\(said\)/.test(appSource),
+    'error tag ' + (/id='lookup-error'/.test(markup) ? 'present' : 'missing') +
+    ', reason ' + (/function refusePoint/.test(appSource) ? 'written' : 'missing'));
+
   page.mask = realMask;
+  page.lookupGroup = realLookupGroup;
+  page.pickGroup = realPickGroup;
+  page.walkGroup = realWalkGroup;
 
   (function () {
     const pressed = { value: null,

@@ -57,7 +57,7 @@
         <label class='way'>
           <input type='radio' name='scope' id='scope-here' value='here' checked>
           <span class='way-name'>A point</span>
-          <span class='way-say'>an address, or a spot picked on the map</span>
+          <span class='way-say'>an address, or a spot clicked on the map</span>
         </label>
         <label class='way'>
           <input type='radio' name='scope' id='scope-city' value='city'>
@@ -117,8 +117,10 @@
           </svg>
           Pick on map
         </button>
-        <!-- Empty at rest; it speaks while the map is armed. -->
+        <!-- Empty at rest; it speaks while the map is armed or a click waits. -->
         <p class='hint' id='lookup-hint' aria-live='polite'></p>
+        <!-- A refused click says why here, and the last answer stays below. -->
+        <p class='error' id='lookup-error' role='alert' hidden></p>
         <div id='lookup-body'></div>
       </section>
 
@@ -217,7 +219,7 @@
       <details id='notes'>
         <summary>Sources and caveats</summary>
         <p><strong>Sources.</strong> Metro entrances from the <a href='https://www.stm.info/en/about/developers' target='_blank' rel='noopener'>STM</a>; <a href='https://donnees.montreal.ca/fr/dataset/grands-parcs-parcs-d-arrondissements-et-espaces-publics' target='_blank' rel='noopener'>parks</a>, <a href='https://donnees.montreal.ca/fr/dataset/limites-administratives-agglomeration' target='_blank' rel='noopener'>borough boundaries</a> and the <a href='https://donnees.montreal.ca/dataset/geobase' target='_blank' rel='noopener'>street network</a> (Géobase) from the Ville de Montréal open data portal; map tiles from OpenStreetMap. Street-name suggestions use <a href='https://fusejs.io/' target='_blank' rel='noopener'>Fuse.js</a> (Apache-2.0), vendored in <code>site/vendor</code>. Versions and licences are in the <a href='https://github.com/alluvial-fan/fwdm#readme' target='_blank' rel='noopener'>README</a>.</p>
-        <p><strong>Coverage.</strong> The 19 boroughs are drawn; the 15 independent municipalities on the island are greyed out and cannot be clicked.</p>
+        <p><strong>Coverage.</strong> The 19 boroughs are drawn; the 15 independent municipalities on the island are greyed out. A click out there is refused with a reason, and the last answer stays on the map.</p>
         <p><strong>Walk times.</strong> Along streets at 1.35 m/s (4.9 km/h). Shortcuts through parks, hills, construction and stop lights are not counted, and a metro walk ends at the entrance, not the platform. A dot's size is the number of streets at the corner.</p>
         <p><strong>Address lookup.</strong> Searched in your browser, so the 13 MB street file downloads the first time you look up an address or open a link to a point. <em>5e</em>, <em>5th</em> and plain <em>5</em> all name the same avenue. A street or number the file does not hold is refused, with the nearest names offered; a misspelling is checked with <a href='https://photon.komoot.io/' target='_blank' rel='noopener'>Photon</a> for its spelling only.</p>
       </details>
@@ -230,9 +232,9 @@
       <p class='welcome-kicker'>Welcome</p>
       <h2 id='welcome-head'>Two ways to ask the map</h2>
       <ol class='welcome-steps'>
-        <li><strong>A point.</strong> Type a street address, or press
-          <em>Pick on map</em> and click a spot. The map draws the nearest green
-          spaces and metro stations, with the walk to each.</li>
+        <li><strong>A point.</strong> Type a street address, or click a spot on
+          the map. A second spot asks before it moves the answer. The map draws
+          the nearest green spaces and metro stations, with the walk to each.</li>
         <li><strong>The whole city.</strong> Choose a walking time and any filters.
           Every street corner is coloured by how far it is from what you chose.</li>
         <li><strong>Keep a question.</strong> <em>Save this view</em> puts it on
