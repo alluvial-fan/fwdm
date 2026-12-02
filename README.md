@@ -12,6 +12,8 @@ The map covers Montreal's 19 boroughs; the independent municipalities around the
 
 Public data is cleaned and turned into GeoJSONs - metro entrances, green spaces, borough outlines, and street corners with pre-computed walk times - and drawn with Leaflet.
 
+No user data is stored on the server. Saved views are kept locally in the browser, and online street lookups are only used for spelling, not location.
+
 ## Using the site
 
 The site is live at <https://alluvial-fan.github.io/fwdm/>: no account, no install. It reads its own GeoJSON from `site/data/` and its tiles from OpenStreetMap.
