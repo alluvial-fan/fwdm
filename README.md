@@ -32,15 +32,13 @@ The first visit opens a short welcome; **How to use** in the bar brings it back.
 
 The column keeps a shelf of the questions already asked, so a house hunt does not mean retyping the same address every evening. **Save this view** keeps whatever the page is showing: the point asked about, the five filters, the counts, the scope, and where the map was looking. A row or the two step buttons puts a view back; the cross beside a row forgets it. **Share** copies a link to that same view, keeping the address bar on it as the page changes. The view travels in the `view` query parameter as a compact, URL-safe code rather than raw JSON, so a link to a point stays short.
 
-Views live in this browser's `localStorage` under `fwdm-views:`, twenty at a time, per browser and per copy of the site. Nothing is sent anywhere. A browser that refuses the write - private mode, no room left - says so and keeps nothing.
+Views live in this browser's `localStorage` under `fwdm-views:`, twenty at a time, per browser and per copy of the site. Nothing is written to a server. A browser that refuses the write - private mode, no room left - says so and keeps nothing.
 
 The storage pattern follows the GEOG 464 `memory.js` kit (© 2026 Luke Russell): read the store on open, say how many are kept, and never claim a save that did not land. What is saved here is the page's own state.
 
 ### Limitations
 
 Metro walks end at the entrance, not the platform. The street file has only "real" roads: no shortcuts through parks or other public land. It assumes a constant walking speed and ignores construction, hills and traffic lights. Motorways (street class 8) are ignored: pedestrians cannot walk them. Two of Vendôme's four entrances (M70/M71) are not attached to the street network; the station is still reachable through its other two.
-
-
 
 ## Timeline
 
@@ -96,7 +94,7 @@ My edge case is when the address is either not recognized, or no calculations fo
 
 | Test | Expected | What actually happens |
 | --- | --- | --- |
-| I enter an address in the search bar. | It selects it and maps the closest metro/parks(1 for each type/size) and it maps the walking path. | It selects that point, draws the paths to the closest 3 parks and metro stations with information in the sidebar on how long it takes to get to each of these points. |
+| I enter an address in the search bar. | It selects it and maps the closest metro/parks (1 for each type/size) and it maps the walking path. | It selects that point, draws the paths to the closest 3 parks and metro stations with information in the sidebar on how long it takes to get to each of these points. |
 | I choose the "selector mode" and I click somewhere on the map. | It identifies the closest physical address, and maps the closest metro/parks and walking paths. | There is no selector mode, but you can just click anywhere and it will calculate the closest parks and points based on where you clicked. It does not tell you the closest address to where you are since it does not need that. |
 | I choose an address which isn't on the island of Montreal/out of bounds. | An error message lets me know the address was not found/out of bounds. | The page says: That spot is outside the 19 boroughs this map measures. The grey areas are independent municipalities, so there is nowhere to start walking from. If an answer was already showing, it stays on the map. |
 
@@ -105,11 +103,11 @@ My edge case is when the address is either not recognized, or no calculations fo
 | Check | Result | What I did |
 | --- | --- | --- |
 | 1. Cold start | Pass. | n/a |
-| 2. Read every label | Fail: I had the following errors: `app.js:835 [Violation] 'change' handler took 183ms` | Currently every street corner is it's own marker and the page was loading all of them so the handler didn't return until all 19k were drawn. Changed the dot drawing behavior so dots appear 2k at a time and handler returns immediately. |
+| 2. Read every label | Fail: I had the following errors: `app.js:835 [Violation] 'change' handler took 183ms` | Currently every street corner is its own marker and the page was loading all of them so the handler didn't return until all 19k were drawn. Changed the dot drawing behavior so dots appear 2k at a time and handler returns immediately. |
 | 3. Ask twice | Pass. Works. | n/a |
 | 4. The edge | Pass. Message appears saying "That spot is outside the 19 boroughs this map covers, so the page measures nothing there." | n/a |
 | 5. The data does not come | Pass/Fail. | Nothing happened and an error message appeared but it was ambiguous as to what was failing. Made it so that the error message is specific about what is missing. |
-| 6. On a phone (size view and my phone) | Fail. Works but the sidebar which on mobile is at the top doesn't hide and takes most of the screen | Made it so that when you're on phone mode (when the sidebar becomes the top bar), it ads a "Filters" button that toggles view on the filters. |
+| 6. On a phone (size view and my phone) | Fail. Works but the sidebar which on mobile is at the top doesn't hide and takes most of the screen | Made it so that when you're on phone mode (when the sidebar becomes the top bar), it adds a "Filters" button that toggles view on the filters. |
 | 7. Mouse in my pocket | Pass. | n/a |
 | 8. Accessibility audit | Fail. | Added accessible names to the filters, made the left bar the page's main landmark so it stops complaining we don't have a main landmark. |
 
@@ -130,9 +128,21 @@ After:
 
 The fix spans several files and several sections of the code, but the main sections are found in `site\app.js`, from lines 1662 to 1844. When you pause in typing, a street names json is downloaded in the background. From that, fuse (ignoring the house number) will attempt to match similarities and returns 40 closest matches. From that, it creates the dropdown list. What I don't fully yet understand is how fuse.js works. It was recommended to me by a TA and I understand what it does, but not the intricacies of how it works.
 
+### A4 showcase: what changed since A3
+
+A4 (the final build) adds:
+- a one time explanatory pop-up,
+- a dark mode,
+- different colors to the lines in the point selection view (point-to-feature) to easily differentiate them when overlapping,
+- fixes a visual bug where the lines in the point selection view (point-to-feature) went to the generic metro station dot instead of the entrances, which are the ones for which the calculations are being done,
+- fixes a bug where points from the city-wide view persisted on screen when switching to a saved point selection view,
+- and fixes (or rather pins) a dropdown toolbar I'd previously made floating for testing.
+
+Each fix were added to increase the usability and limit friction when using the site. For each, I checked their functioning in a local live server beside the live github site, making sure they were solid before I commited them to the live site, making changes when I saw a need, or modifying what I was going for if I saw it was creating a problem rather than fixing one.
+
 ## AI Disclosure
 
-This project (A2 and A3) was built with the help of AI coding models. Primiarly, it used DeepSeek's `V4.X Flash` and `V4 Pro` models within my IDE. I used it first as a brainstorming aid for the walk-time calculation, then gave it small, specific steps: turn the raw data into GeoJSON, keep only the fields the map reads, draw the result, repeat.
+This project (A2, A3 and A4) was built with the help of AI coding models. Primarily, it used DeepSeek's `V4.X Flash` and `V4 Pro` models within my IDE. I used it first as a brainstorming aid for the walk-time calculation, then gave it small, specific steps: turn the raw data into GeoJSON, keep only the fields the map reads, draw the result, repeat.
 
 It often needed several tries to understand the scope I wanted, and it hallucinated instructions when I asked it to limit what it processed. For every answer I checked it was solving the right problem, then opened the page in Live Server to confirm the map did what I expected, and committed each stage I trusted so there was always a fallback. The main dead end was drawing a polygon for every city block; I rejected that for static street corners, which were simpler to calculate and to draw.
 
@@ -208,6 +218,22 @@ Three files, a CSV, a ZIP, and a GeoJSON.
 | CSV | [donnees.montreal.ca/dataset/984f7a68-ab34-4092-9204-4bdfcca767c5/resource/cdf491fa-bf3d-4eb1-8692-c9aa1df462cd/download/geobase.csv](https://donnees.montreal.ca/dataset/984f7a68-ab34-4092-9204-4bdfcca767c5/resource/cdf491fa-bf3d-4eb1-8692-c9aa1df462cd/download/geobase.csv) |
 | ZIP | [donnees.montreal.ca/dataset/984f7a68-ab34-4092-9204-4bdfcca767c5/resource/70c1f8c7-91a0-4553-b602-89c3edb959b5/download/geobase.zip](https://donnees.montreal.ca/dataset/984f7a68-ab34-4092-9204-4bdfcca767c5/resource/70c1f8c7-91a0-4553-b602-89c3edb959b5/download/geobase.zip) |
 | GeoJSON | [donnees.montreal.ca/dataset/984f7a68-ab34-4092-9204-4bdfcca767c5/resource/9d3d60d8-4e7f-493e-8d6a-dcd040319d8d/download/geobase.json](https://donnees.montreal.ca/dataset/984f7a68-ab34-4092-9204-4bdfcca767c5/resource/9d3d60d8-4e7f-493e-8d6a-dcd040319d8d/download/geobase.json) |
+
+</details>
+
+### Street name spellings — Photon (komoot)
+
+Taken from Komoot ([photon.komoot.io](https://photon.komoot.io)).
+
+Fetched only when the street file has no match for a name typed into the address box, so that "5555 5e Avenue" and "5555 5th Avenue" can reach the same street.
+
+**Licence:** ODbL, through OpenStreetMap (https://www.openstreetmap.org/copyright).
+
+<details>
+
+The request is `https://photon.komoot.io/api/?q=<street name>&limit=5&lat=45.52&lon=-73.58`. Only the street name, with the house number dropped, and a fixed point in the middle of the island are sent. The spot being measured is never sent, and nothing that comes back is stored.
+
+The answer is read for one thing: the Montreal street names in it (`namesOfPhoton`, `site\app.js` line 1665). No coordinate from Photon is used - the walk still comes from the local street graph.
 
 </details>
 
